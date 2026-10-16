@@ -20,5 +20,20 @@ module EmailMarketing
     def configuration_set
       ENV["SES_MARKETING_CONFIGURATION_SET"].presence
     end
+
+    # Correos por segundo que permite la cuenta (SendQuota de SES; 1 en el
+    # sandbox). Se consulta una vez por hora; SES_MAX_SEND_RATE lo fija a mano.
+    def max_send_rate
+      manual = ENV["SES_MAX_SEND_RATE"].to_f
+      return manual if manual.positive?
+
+      Rails.cache.fetch("email_marketing/ses_max_send_rate", expires_in: 1.hour) do
+        rate = client.get_account.send_quota&.max_send_rate.to_f
+        rate.positive? ? rate : nil
+      end || 1.0
+    rescue Aws::SESV2::Errors::ServiceError, Seahorse::Client::NetworkingError => e
+      Rails.logger.warn("[EmailMarketing::Ses] no se pudo leer la cuota: #{e.message}")
+      1.0
+    end
   end
 end

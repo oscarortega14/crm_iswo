@@ -42,6 +42,11 @@ Región: la misma de `AWS_REGION` (la que ya usa ActionMailer).
    de ese tema (la firma de AWS solo prueba que viene de SNS, no de nuestra cuenta).
    `rails staging:preflight` lo verifica.
 
+   Velocidad de envío: el CRM lee la cuota por segundo de la cuenta de SES y usa el 80 %. Si SES
+   limita la velocidad o se agota la cuota diaria, los correos quedan pendientes y se reintentan
+   en la siguiente pasada. Si la cuenta de SES está pausada o suspendida, se pausa la campaña y se
+   avisa a quien la creó. `SES_MAX_SEND_RATE` (correos por segundo) fija la velocidad a mano.
+
 ## Configuración por empresa (desde el CRM)
 
 1. Admin → **Email marketing → Remitente**: dominio (ej. `iswo.com.co`), correo que envía

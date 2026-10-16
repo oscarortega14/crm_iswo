@@ -9,6 +9,12 @@ RSpec.describe EmailCampaigns::Dispatcher do
   before do
     verify_email_sender!(tenant, "reply_to" => "ventas@iswo.com.co")
     ses_client.stub_responses(:send_email, { message_id: "ses-msg-1" })
+    ses_client.stub_responses(:get_account, { send_quota: { max_send_rate: 10.0 } })
+    allow_any_instance_of(described_class).to receive(:wait)
+  end
+
+  def sent_to
+    ses_requests(:send_email).map { |r| r[:params][:destination][:to_addresses].first }.uniq
   end
 
   def recipient(**attrs)
@@ -91,5 +97,59 @@ RSpec.describe EmailCampaigns::Dispatcher do
     other.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
   ensure
     ActiveRecord::Base.connection_pool.checkin(other) if other
+  end
+
+  describe "límites de SES" do
+    it "si SES limita la velocidad corta el lote y deja los correos pendientes para la siguiente pasada" do
+      ses_client.stub_responses(:send_email, "TooManyRequestsException")
+      first, second = recipient, recipient
+      expect(described_class.call(campaign: campaign)).to be(false)
+
+      expect(sent_to).to eq([ first.email ])
+      expect([ first.reload, second.reload ]).to all(be_status_pending)
+      expect(campaign.reload).to have_attributes(status: "running", failed_count: 0)
+
+      ses_client.stub_responses(:send_email, ->(_) { { message_id: SecureRandom.uuid } })
+      described_class.call(campaign: campaign)
+      expect([ first.reload, second.reload ]).to all(be_status_sent)
+    end
+
+    it "cuota diaria agotada: también reintenta después en vez de marcar fallido" do
+      ses_client.stub_responses(:send_email, "LimitExceededException")
+      r = recipient
+      described_class.call(campaign: campaign)
+      expect(r.reload).to be_status_pending
+      expect(campaign.reload.failed_count).to eq(0)
+    end
+
+    it "si la cuenta de SES está pausada, pausa la campaña y avisa a quien la creó" do
+      creator = create(:user, tenant: tenant, role: "manager")
+      campaign.update!(created_by_user: creator)
+      ses_client.stub_responses(:send_email, "SendingPausedException")
+      r = recipient
+
+      expect(described_class.call(campaign: campaign)).to be(false)
+      expect(r.reload).to be_status_pending
+      expect(campaign.reload).to be_status_paused
+      notification = Notification.find_by!(user: creator, kind: "email_campaign_paused")
+      expect(notification).to have_attributes(resource: campaign, title: /pausada/)
+    end
+
+    it "espera entre envíos según la cuota por segundo (80 %)" do
+      ses_client.stub_responses(:send_email, ->(_) { { message_id: SecureRandom.uuid } })
+      dispatcher = described_class.new(campaign: campaign)
+      allow(dispatcher).to receive(:wait)
+      2.times { recipient }
+      dispatcher.call
+      expect(dispatcher).to have_received(:wait).once.with(be_within(0.001).of(1.0 / 8))
+    end
+
+    it "con cuota baja reparte el lote para que cada pasada dure menos de un minuto" do
+      stub_const("ENV", ENV.to_h.merge("SES_MAX_SEND_RATE" => "0.025")) # 0,02/s → 1 correo por pasada
+      3.times { recipient }
+      described_class.call(campaign: campaign)
+      expect(ses_requests(:send_email).size).to eq(1)
+      expect(campaign.reload.email_campaign_recipients.status_pending.count).to eq(2)
+    end
   end
 end

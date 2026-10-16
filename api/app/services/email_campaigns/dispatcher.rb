@@ -17,8 +17,25 @@ module EmailCampaigns
   # hilos/procesos y un lote puede tardar más que eso. Sin el candado (advisory
   # lock de PostgreSQL, se libera solo si el proceso muere) dos ejecuciones
   # tomarían los mismos pendientes y enviarían el correo dos veces.
+  #
+  # Velocidad: no supera el ~80 % de la cuota por segundo de SES
+  # (EmailMarketing::Ses.max_send_rate) y cada pasada dura ~BATCH_SECONDS como
+  # máximo (si la cuota es baja, el lote se reparte en varias pasadas).
+  # Errores de la cuenta, no del destinatario: el correo sigue pendiente.
+  #   - Exceso de velocidad o de cuota diaria → se corta el lote y se reintenta
+  #     en la siguiente pasada.
+  #   - Envío pausado o cuenta suspendida en SES → se pausa la campaña y se
+  #     avisa a quien la creó (o a admin/manager).
   # ============================================================================
   class Dispatcher
+    BATCH_SECONDS = 50
+    RATE_USAGE    = 0.8
+    RETRY_LATER   = [ Aws::SESV2::Errors::TooManyRequestsException, Aws::SESV2::Errors::LimitExceededException ].freeze
+    ACCOUNT_BLOCKED = [ Aws::SESV2::Errors::SendingPausedException,
+                        Aws::SESV2::Errors::AccountSuspendedException ].freeze
+
+    class StopBatch < StandardError; end
+
     def self.call(campaign:) = new(campaign: campaign).call
 
     def initialize(campaign:)
@@ -80,13 +97,26 @@ module EmailCampaigns
         return false
       end
 
-      @campaign.email_campaign_recipients.status_pending.includes(:contact, opportunity: :owner_user)
-               .order(:id).limit(@campaign.batch_size).each { |recipient| deliver!(recipient) }
+      rate = EmailMarketing::Ses.max_send_rate * RATE_USAGE
+      interval = 1.0 / rate
+      limit = [ @campaign.batch_size, [ (BATCH_SECONDS * rate).floor, 1 ].max ].min
+      begin
+        @campaign.email_campaign_recipients.status_pending.includes(:contact, opportunity: :owner_user)
+                 .order(:id).limit(limit).each_with_index do |recipient, i|
+          wait(interval) if i.positive?
+          deliver!(recipient)
+        end
+      rescue StopBatch
+        @campaign.update!(last_batch_at: Time.current)
+        return false
+      end
 
       @campaign.update!(last_batch_at: Time.current)
       complete_if_done!
       true
     end
+
+    def wait(seconds) = sleep(seconds)
 
     # false sin hacer nada si otro proceso ya está despachando esta campaña.
     def with_campaign_lock
@@ -115,9 +145,32 @@ module EmailCampaigns
 
       recipient.update!(status: "sent", ses_message_id: message_id, sent_at: Time.current)
       @campaign.increment!(:sent_count)
+    rescue *RETRY_LATER => e
+      Rails.logger.warn("[EmailCampaigns] campaña #{@campaign.id}: SES limitó el envío (#{e.class.name.demodulize}); " \
+                        "se reintenta en la siguiente pasada")
+      raise StopBatch
+    rescue *ACCOUNT_BLOCKED => e
+      pause_for_account!(e)
+      raise StopBatch
     rescue Aws::SESV2::Errors::ServiceError, ArgumentError => e
       recipient.update!(status: "failed", skip_reason: e.message.truncate(300))
       @campaign.increment!(:failed_count)
+    end
+
+    def pause_for_account!(error)
+      @campaign.pause!
+      Rails.logger.error("[EmailCampaigns] campaña #{@campaign.id} pausada: #{error.class.name.demodulize}: #{error.message}")
+      active = @campaign.tenant.users.active
+      users = active.where(id: @campaign.created_by_user_id).to_a
+      users = active.where(role: %w[admin manager]).to_a if users.empty?
+      users.each do |user|
+        Notification.create!(
+          tenant: @campaign.tenant, user: user, kind: "email_campaign_paused", resource: @campaign,
+          title: "Campaña de correo pausada: #{@campaign.name}",
+          body: "AWS SES no está aceptando envíos de la cuenta (#{error.message.truncate(120)}). " \
+                "Revisa la cuenta de SES y reanuda la campaña."
+        )
+      end
     end
 
     def skip!(recipient, reason)
