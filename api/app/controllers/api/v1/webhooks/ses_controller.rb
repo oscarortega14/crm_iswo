@@ -10,8 +10,10 @@ module Api
       # ========================================================================
       # El configuration set de marketing publica en un tema SNS suscrito a
       # POST /api/v1/webhooks/ses. Cada mensaje trae firma de AWS, que se
-      # verifica con Aws::SNS::MessageVerifier; si SES_SNS_TOPIC_ARN está
-      # definido, además solo se aceptan mensajes de ese tema.
+      # verifica con Aws::SNS::MessageVerifier, y solo se aceptan mensajes del
+      # tema SES_SNS_TOPIC_ARN: la firma prueba que viene de SNS, no de
+      # nuestra cuenta (cualquiera puede crear un tema y publicar). Fuera de
+      # desarrollo/test, sin SES_SNS_TOPIC_ARN se rechaza todo.
       #   SubscriptionConfirmation → se confirma visitando SubscribeURL.
       #   Notification            → SesEventJob.
       # ========================================================================
@@ -40,6 +42,10 @@ module Api
 
         def trusted?(raw, message)
           expected_topic = ENV["SES_SNS_TOPIC_ARN"].presence
+          if expected_topic.nil? && topic_required?
+            Rails.logger.warn("[Webhooks::Ses] SES_SNS_TOPIC_ARN sin configurar: aviso rechazado")
+            return false
+          end
           return false if expected_topic && message["TopicArn"] != expected_topic
 
           Aws::SNS::MessageVerifier.new.authentic?(raw)
@@ -47,6 +53,8 @@ module Api
           Rails.logger.warn("[Webhooks::Ses] firma no verificable: #{e.class}: #{e.message}")
           false
         end
+
+        def topic_required? = !Rails.env.local?
 
         def confirm_subscription(message)
           uri = URI.parse(message["SubscribeURL"].to_s)

@@ -12,6 +12,11 @@ module EmailCampaigns
   #   - Configuration set de marketing (SES_MARKETING_CONFIGURATION_SET) para
   #     recibir entregas, rebotes, quejas, aperturas y clics por SNS.
   # Re-chequea la baja al despachar (pudo darse de baja en otra campaña).
+  #
+  # Un solo lote a la vez por campaña: el job corre cada minuto en varios
+  # hilos/procesos y un lote puede tardar más que eso. Sin el candado (advisory
+  # lock de PostgreSQL, se libera solo si el proceso muere) dos ejecuciones
+  # tomarían los mismos pendientes y enviarían el correo dos veces.
   # ============================================================================
   class Dispatcher
     def self.call(campaign:) = new(campaign: campaign).call
@@ -24,18 +29,7 @@ module EmailCampaigns
     def call
       return false unless @campaign.status_running?
 
-      unless @sender.verified?
-        @campaign.pause!
-        Rails.logger.warn("[EmailCampaigns] campaña #{@campaign.id} pausada: dominio sin verificar")
-        return false
-      end
-
-      @campaign.email_campaign_recipients.status_pending.includes(:contact, opportunity: :owner_user)
-               .order(:id).limit(@campaign.batch_size).each { |recipient| deliver!(recipient) }
-
-      @campaign.update!(last_batch_at: Time.current)
-      complete_if_done!
-      true
+      with_campaign_lock { dispatch_batch }
     end
 
     # Envío de prueba (sin destinatario real): mismo render con datos de ejemplo.
@@ -75,6 +69,37 @@ module EmailCampaigns
     end
 
     private
+
+    def dispatch_batch
+      @campaign.reload
+      return false unless @campaign.status_running?
+
+      unless @sender.verified?
+        @campaign.pause!
+        Rails.logger.warn("[EmailCampaigns] campaña #{@campaign.id} pausada: dominio sin verificar")
+        return false
+      end
+
+      @campaign.email_campaign_recipients.status_pending.includes(:contact, opportunity: :owner_user)
+               .order(:id).limit(@campaign.batch_size).each { |recipient| deliver!(recipient) }
+
+      @campaign.update!(last_batch_at: Time.current)
+      complete_if_done!
+      true
+    end
+
+    # false sin hacer nada si otro proceso ya está despachando esta campaña.
+    def with_campaign_lock
+      connection = EmailCampaign.connection
+      key = connection.quote("email_campaign_dispatch:#{@campaign.id}")
+      return false unless connection.select_value("SELECT pg_try_advisory_lock(hashtext(#{key}))")
+
+      begin
+        yield
+      ensure
+        connection.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
+      end
+    end
 
     def deliver!(recipient)
       contact = recipient.contact

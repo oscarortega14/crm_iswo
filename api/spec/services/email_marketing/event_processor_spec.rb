@@ -46,4 +46,20 @@ RSpec.describe EmailMarketing::EventProcessor do
   it "ignora eventos de destinatarios desconocidos" do
     expect(described_class.call({ "eventType" => "Delivery", "mail" => { "messageId" => "otro" } })).to eq(:unknown_recipient)
   end
+
+  it "no acepta un aviso con la etiqueta de un destinatario pero sin su MessageId (aviso falso)" do
+    forged = { "eventType" => "Complaint", "mail" => { "messageId" => "inventado",
+                                                       "tags" => { "recipient_id" => [ recipient.id.to_s ] } } }
+    expect(described_class.call(forged)).to eq(:unknown_recipient)
+    expect(described_class.call(forged.merge("mail" => { "tags" => { "recipient_id" => [ recipient.id.to_s ] } })))
+      .to eq(:unknown_recipient)
+    expect(recipient.reload.status).to eq("sent")
+    expect(contact.reload.email_opted_out?).to be(false)
+  end
+
+  it "ignora el aviso si la etiqueta no coincide con el destinatario del MessageId" do
+    evt = event("Complaint").deep_merge("mail" => { "tags" => { "recipient_id" => [ "999999" ] } })
+    expect(described_class.call(evt)).to eq(:unknown_recipient)
+    expect(recipient.reload.status).to eq("sent")
+  end
 end

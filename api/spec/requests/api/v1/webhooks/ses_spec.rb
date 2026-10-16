@@ -39,4 +39,16 @@ RSpec.describe "Api::V1::Webhooks::Ses", type: :request do
     post "/api/v1/webhooks/ses", params: sns("Notification", "Message" => "{}")
     expect(response).to have_http_status(:forbidden)
   end
+
+  it "fuera de desarrollo, sin SES_SNS_TOPIC_ARN rechaza todo aviso" do
+    stub_const("ENV", ENV.to_h.except("SES_SNS_TOPIC_ARN"))
+    allow_any_instance_of(Api::V1::Webhooks::SesController).to receive(:topic_required?).and_return(true)
+    post "/api/v1/webhooks/ses", params: sns("Notification", "Message" => "{}")
+    expect(response).to have_http_status(:forbidden)
+    expect(SesEventJob).not_to have_been_enqueued
+
+    stub_const("ENV", ENV.to_h.merge("SES_SNS_TOPIC_ARN" => "arn:aws:sns:us-east-1:1:ses-marketing"))
+    post "/api/v1/webhooks/ses", params: sns("Notification", "Message" => "{}")
+    expect(response).to have_http_status(:ok)
+  end
 end

@@ -38,6 +38,9 @@ Región: la misma de `AWS_REGION` (la que ya usa ActionMailer).
    ```
 
    Sin `SES_MARKETING_CONFIGURATION_SET` los envíos funcionan, pero los resultados se quedan en «Enviado».
+   `SES_SNS_TOPIC_ARN` es **obligatorio en producción**: el webhook rechaza todo aviso que no venga
+   de ese tema (la firma de AWS solo prueba que viene de SNS, no de nuestra cuenta).
+   `rails staging:preflight` lo verifica.
 
 ## Configuración por empresa (desde el CRM)
 

@@ -115,6 +115,20 @@ namespace :staging do
       reporter.warn_item("POSTMARK_API_TOKEN", "vacío — canal email de recordatorios no enviará")
     end
 
+    # --- Email marketing (SES → SNS) ----------------------------------------
+    # Sin el ARN el webhook /webhooks/ses rechaza todos los avisos fuera de
+    # desarrollo (y sin él cualquier tema SNS podría enviar avisos falsos).
+    if ENV["SES_MARKETING_CONFIGURATION_SET"].present?
+      if ENV["SES_SNS_TOPIC_ARN"].present?
+        reporter.report("SES_SNS_TOPIC_ARN (avisos de email marketing)", true, ENV["SES_SNS_TOPIC_ARN"])
+      elsif production_check
+        reporter.report("SES_SNS_TOPIC_ARN (avisos de email marketing)", false,
+                        "obligatorio con SES_MARKETING_CONFIGURATION_SET: sin él se ignoran rebotes, quejas y aperturas")
+      else
+        reporter.warn_item("SES_SNS_TOPIC_ARN", "vacío — en producción el webhook de SES rechazaría los avisos")
+      end
+    end
+
     # --- Integraciones por tenant -------------------------------------------
     tenant_scope =
       if ENV["PREFLIGHT_ALL_TENANTS"] == "1"

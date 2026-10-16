@@ -59,4 +59,37 @@ RSpec.describe EmailCampaigns::Dispatcher do
     expect(campaign.reload).to be_status_paused
     expect(ses_requests(:send_email)).to be_empty
   end
+
+  it "no despacha si otro proceso ya tiene el lote de la campaña (no duplica envíos)" do
+    r = recipient
+    other = ActiveRecord::Base.connection_pool.checkout
+    key = other.quote("email_campaign_dispatch:#{campaign.id}")
+    expect(other.select_value("SELECT pg_try_advisory_lock(hashtext(#{key}))")).to be(true)
+
+    expect(described_class.call(campaign: campaign)).to be(false)
+    expect(ses_requests(:send_email)).to be_empty
+    expect(r.reload).to be_status_pending
+
+    other.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
+    expect(described_class.call(campaign: campaign)).to be(true)
+    expect(r.reload).to be_status_sent
+  ensure
+    ActiveRecord::Base.connection_pool.checkin(other) if other
+  end
+
+  it "libera el candado al terminar y vuelve a leer el estado de la campaña" do
+    recipient
+    campaign.update_columns(status: "paused")
+    stale = EmailCampaign.find(campaign.id).tap { |c| c.status = "running" }
+    expect(described_class.call(campaign: stale)).to be(false)
+    expect(ses_requests(:send_email)).to be_empty
+
+    # Otra sesión puede tomarlo: el candado se liberó (en la misma sesión es reentrante).
+    other = ActiveRecord::Base.connection_pool.checkout
+    key = other.quote("email_campaign_dispatch:#{campaign.id}")
+    expect(other.select_value("SELECT pg_try_advisory_lock(hashtext(#{key}))")).to be(true)
+    other.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
+  ensure
+    ActiveRecord::Base.connection_pool.checkin(other) if other
+  end
 end

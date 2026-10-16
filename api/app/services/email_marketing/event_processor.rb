@@ -5,7 +5,10 @@ module EmailMarketing
   # EmailMarketing::EventProcessor — aplica un evento de SES a un destinatario
   # ==========================================================================
   # Llega por SNS (Webhooks::SesController → SesEventJob). Ubica al
-  # destinatario por la etiqueta `recipient_id` (o por el MessageId) y:
+  # destinatario por el MessageId de SES (y, si viene, la etiqueta
+  # `recipient_id` debe coincidir). No basta la etiqueta: los ids son
+  # consecutivos y un aviso falso podría dar de baja contactos ajenos; el
+  # MessageId solo lo conocen SES y el CRM.
   #   Delivery  → delivered
   #   Bounce    → bounced; si es permanente, baja del contacto (source bounce)
   #   Complaint → complained + baja del contacto (source complaint)
@@ -34,12 +37,14 @@ module EmailMarketing
     def mail = @event["mail"] || {}
 
     def find_recipient
-      ActsAsTenant.without_tenant do
-        id = Array(mail.dig("tags", "recipient_id")).first
-        (id && EmailCampaignRecipient.find_by(id: id)) ||
-          (mail["messageId"].present? && EmailCampaignRecipient.find_by(ses_message_id: mail["messageId"])) ||
-          nil
-      end
+      message_id = mail["messageId"].to_s
+      return nil if message_id.blank?
+
+      recipient = ActsAsTenant.without_tenant { EmailCampaignRecipient.find_by(ses_message_id: message_id) }
+      tag_id = Array(mail.dig("tags", "recipient_id")).first
+      return nil if recipient && tag_id.present? && tag_id.to_s != recipient.id.to_s
+
+      recipient
     end
 
     def apply!(recipient)
