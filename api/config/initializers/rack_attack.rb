@@ -25,8 +25,23 @@ class Rack::Attack
 
   safelist("allow-localhost") { |req| req.ip == "127.0.0.1" || req.ip == "::1" }
 
+  # Webhooks firmados por el proveedor: SES (firma de SNS + tema SES_SNS_TOPIC_ARN) y
+  # WhatsApp Cloud (X-Hub-Signature-256). Un envío masivo genera cientos de avisos por
+  # minuto (entregas, aperturas, estados) desde pocas IPs de AWS/Meta: con el límite
+  # general de 60/min se respondía 429 y se perdían rebotes y quejas. Cada aviso se valida
+  # por firma; aquí solo queda un techo alto contra inundaciones.
+  SIGNED_WEBHOOK_PATHS = %w[/api/v1/webhooks/ses /api/v1/webhooks/whatsapp/cloud].freeze
+
+  def self.signed_webhook?(req)
+    req.post? && SIGNED_WEBHOOK_PATHS.include?(req.path)
+  end
+
   throttle("webhooks/ip", limit: 60, period: 1.minute) do |req|
-    client_ip(req) if req.path.start_with?("/api/v1/webhooks/")
+    client_ip(req) if req.path.start_with?("/api/v1/webhooks/") && !signed_webhook?(req)
+  end
+
+  throttle("webhooks/signed/ip", limit: 6000, period: 1.minute) do |req|
+    client_ip(req) if signed_webhook?(req)
   end
 
   throttle("auth/ip", limit: 10, period: 1.minute) do |req|
