@@ -214,30 +214,6 @@ RSpec.describe WebhookProcessorJob, type: :job do
     end
 
     context "message.received — mensaje entrante", :without_tenant do
-      it "texto con o sin type se guarda; en un audio o imagen se guarda solo el texto que lo acompaña" do
-        t = create(:tenant)
-        ActsAsTenant.with_tenant(t) do
-          create(:ad_integration, :openwa, tenant: t, account_identifier: "test-session")
-        end
-        payloads = {
-          "OW_TXT"  => { "type" => "text", "body" => "Hola" },
-          "OW_CHAT" => { "type" => "chat", "body" => "Buenas" },
-          "OW_PTT"  => { "type" => "ptt", "body" => "T2dnUwACAAAAAAAA" },
-          "OW_IMG"  => { "type" => "image", "body" => "/9j/4AAQSkZJRg", "caption" => "Mi factura" }
-        }
-        payloads.each do |id, extra|
-          payload = openwa_payload(event: "message.received", msg_id: id)
-          payload["data"].merge!(extra)
-          described_class.new.perform("whatsapp_openwa", payload)
-        end
-
-        ActsAsTenant.with_tenant(t) do
-          bodies = WhatsappMessage.where(provider_message_id: payloads.keys).to_h { |m| [ m.provider_message_id, m.body ] }
-          expect(bodies).to eq("OW_TXT" => "Hola", "OW_CHAT" => "Buenas", "OW_PTT" => "", "OW_IMG" => "Mi factura")
-          expect(WhatsappMessage.find_by(provider_message_id: "OW_PTT").inbound_media_kind).to eq("audio")
-        end
-      end
-
       it "persiste inbound, crea contacto y asigna tenant por AdIntegration" do
         t = create(:tenant)
         ActsAsTenant.with_tenant(t) do

@@ -176,7 +176,7 @@ class WebhookProcessorJob < ApplicationJob
         provider_message_id: msg_id,
         from_number:         from_number,
         to_number:           to_number,
-        body:                openwa_inbound_body(data),
+        body:                data["body"].to_s,
         status:              "delivered",
         raw_payload:         data
       )
@@ -323,16 +323,6 @@ class WebhookProcessorJob < ApplicationJob
     else
       m.dig("text", "body")
     end
-  end
-
-  # En archivos (audio, imagen…) OpenWA trae el contenido en `body`: se guarda
-  # solo el texto que lo acompaña. Cualquier otro tipo (o sin tipo) es texto.
-  OPENWA_FILE_TYPES = %w[ptt audio voice image video document sticker location].freeze
-
-  def openwa_inbound_body(data)
-    return data["body"].to_s unless OPENWA_FILE_TYPES.include?(data["type"].to_s)
-
-    data["caption"].to_s
   end
 
   def inbound_media_url_from_cloud_message(m)
