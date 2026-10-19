@@ -9,6 +9,10 @@
 # lotes. Programada (scheduled_at futuro) → queda "scheduled" y el job la
 # inicia a la hora indicada.
 #
+# Al iniciar, la campaña pasa a "running" con started_at vacío («preparando
+# audiencia») y EmailCampaignStartJob congela la audiencia en segundo plano;
+# el despacho espera a que started_at tenga fecha.
+#
 # Nunca se envía a quien se dio de baja, rebotó o marcó como spam
 # (Contact#email_opted_out?) ni dos veces al mismo correo en una campaña.
 # ============================================================================
@@ -37,9 +41,17 @@ class EmailCampaign < ApplicationRecord
     if scheduled_at.present? && scheduled_at > Time.current
       update!(status: "scheduled")
     else
-      start!
+      begin_start!
     end
   end
+
+  # En curso, sin audiencia todavía: la congela EmailCampaignStartJob.
+  def begin_start!
+    update!(status: "running", started_at: nil)
+    EmailCampaignStartJob.perform_later(id)
+  end
+
+  def audience_ready? = started_at.present?
 
   # Motivo por el que no se puede lanzar (nil = se puede).
   def not_launchable_reason
@@ -51,25 +63,17 @@ class EmailCampaign < ApplicationRecord
     nil
   end
 
-  # Congela la audiencia y empieza a despachar. Omite duplicados por correo.
+  # Congela la audiencia (lo corre EmailCampaignStartJob). Omite duplicados
+  # por correo. Una sola vez: si ya se congeló, se canceló u otro job la está
+  # congelando (fila bloqueada, SKIP LOCKED), no hace nada.
   def start!
-    contacts = EmailCampaigns::AudienceResolver.call(tenant: tenant, filters: audience_filters)
-    seen = Set.new
-
     transaction do
-      contacts.includes(:opportunities).find_each do |contact|
-        email = contact.email.to_s.strip.downcase
-        next if email.blank? || !seen.add?(email)
+      locked = self.class.where(id: id).lock("FOR UPDATE SKIP LOCKED").first
+      next if locked.nil? || locked.audience_ready? || !(locked.status_running? || locked.status_paused?)
 
-        email_campaign_recipients.create!(
-          tenant:      tenant,
-          contact:     contact,
-          email:       email,
-          opportunity: contact.opportunities.max_by { |o| o.last_activity_at || o.created_at }
-        )
-      end
-
-      update!(status: "running", total_recipients: email_campaign_recipients.count, started_at: Time.current)
+      freeze_audience!
+      update_columns(total_recipients: email_campaign_recipients.count, started_at: Time.current,
+                     updated_at: Time.current)
     end
   end
 
@@ -99,6 +103,38 @@ class EmailCampaign < ApplicationRecord
   end
 
   private
+
+  AUDIENCE_SLICE = 1_000
+
+  # Inserta los destinatarios por bloques (sin instanciar contactos). El
+  # primer contacto (menor id) gana cuando dos comparten correo.
+  def freeze_audience!
+    seen = Set.new
+    EmailCampaigns::AudienceResolver.call(tenant: tenant, filters: audience_filters)
+                                    .in_batches(of: AUDIENCE_SLICE) do |batch|
+      rows = batch.pluck(:id, :email).filter_map do |contact_id, email|
+        email = email.to_s.strip.downcase
+        [ contact_id, email ] if email.present? && seen.add?(email)
+      end
+      next if rows.empty?
+
+      opportunity_ids = latest_opportunity_ids(rows.map(&:first))
+      now = Time.current
+      email_campaign_recipients.insert_all!(rows.map do |contact_id, email|
+        { tenant_id: tenant_id, contact_id: contact_id, email: email, status: "pending",
+          opportunity_id: opportunity_ids[contact_id], created_at: now, updated_at: now }
+      end)
+    end
+  end
+
+  # contact_id → oportunidad con actividad más reciente (o la más nueva).
+  def latest_opportunity_ids(contact_ids)
+    tenant.opportunities.where(contact_id: contact_ids)
+          .select("DISTINCT ON (opportunities.contact_id) opportunities.contact_id, opportunities.id")
+          .order(Arel.sql("opportunities.contact_id, COALESCE(opportunities.last_activity_at, " \
+                          "opportunities.created_at) DESC, opportunities.id"))
+          .to_h { |o| [ o.contact_id, o.id ] }
+  end
 
   def sanitize_body
     self.body_html = EmailMarketing::HtmlSanitizer.call(body_html) if will_save_change_to_body_html?

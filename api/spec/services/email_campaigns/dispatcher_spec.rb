@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe EmailCampaigns::Dispatcher do
   let(:tenant)   { ActsAsTenant.current_tenant }
-  let(:campaign) { create(:email_campaign, tenant: tenant, status: "running", batch_size: 2) }
+  let(:campaign) { create(:email_campaign, tenant: tenant, status: "running", batch_size: 2, started_at: Time.current) }
 
   before do
     verify_email_sender!(tenant, "reply_to" => "ventas@iswo.com.co")
@@ -151,5 +151,13 @@ RSpec.describe EmailCampaigns::Dispatcher do
       expect(ses_requests(:send_email).size).to eq(1)
       expect(campaign.reload.email_campaign_recipients.status_pending.count).to eq(2)
     end
+  end
+
+  it "no envía mientras se prepara la audiencia (en curso sin started_at)" do
+    recipient
+    campaign.update_columns(started_at: nil)
+    expect(described_class.call(campaign: campaign)).to be(false)
+    expect(ses_requests(:send_email)).to be_empty
+    expect(campaign.reload).to be_status_running
   end
 end

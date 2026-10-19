@@ -2,10 +2,12 @@
 
 # ============================================================================
 # EmailCampaignBatchJob — inicia campañas programadas y despacha un lote por
-# campaña "running" (recurring, cada minuto).
+# campaña "running" con la audiencia ya congelada (recurring, cada minuto).
 # ============================================================================
 class EmailCampaignBatchJob < ApplicationJob
   queue_as :integrations
+
+  STUCK_AFTER = 10.minutes
 
   def perform
     ActsAsTenant.without_tenant do
@@ -13,7 +15,12 @@ class EmailCampaignBatchJob < ApplicationJob
         ActsAsTenant.with_tenant(campaign.tenant) { start_scheduled(campaign) }
       end
 
-      EmailCampaign.status_running.find_each do |campaign|
+      # Respaldo: si el job que congela la audiencia se perdió o falló, se vuelve a encolar.
+      EmailCampaign.status_running.where(started_at: nil, updated_at: ..STUCK_AFTER.ago).find_each do |campaign|
+        EmailCampaignStartJob.perform_later(campaign.id)
+      end
+
+      EmailCampaign.status_running.where.not(started_at: nil).find_each do |campaign|
         ActsAsTenant.with_tenant(campaign.tenant) { EmailCampaigns::Dispatcher.call(campaign: campaign) }
       end
     end
@@ -22,7 +29,7 @@ class EmailCampaignBatchJob < ApplicationJob
   private
 
   def start_scheduled(campaign)
-    campaign.start!
+    campaign.begin_start!
   rescue StandardError => e
     Rails.logger.error("[EmailCampaignBatchJob] no se pudo iniciar la campaña #{campaign.id}: #{e.message}")
   end

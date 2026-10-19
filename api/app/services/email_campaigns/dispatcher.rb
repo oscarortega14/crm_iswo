@@ -44,7 +44,7 @@ module EmailCampaigns
     end
 
     def call
-      return false unless @campaign.status_running?
+      return false unless @campaign.status_running? && @campaign.audience_ready?
 
       with_campaign_lock { dispatch_batch }
     end
@@ -89,7 +89,7 @@ module EmailCampaigns
 
     def dispatch_batch
       @campaign.reload
-      return false unless @campaign.status_running?
+      return false unless @campaign.status_running? && @campaign.audience_ready?
 
       unless @sender.verified?
         @campaign.pause!

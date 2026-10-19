@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe EmailCampaign do
+  include ActiveJob::TestHelper
+
   let(:tenant) { ActsAsTenant.current_tenant }
 
   describe "#launch!" do
@@ -24,8 +26,13 @@ RSpec.describe EmailCampaign do
         campaign = create(:email_campaign, tenant: tenant)
         campaign.launch!
 
-        expect(campaign.reload).to be_status_running
-        expect(campaign.total_recipients).to eq(1)
+        # La petición solo la marca en curso; la audiencia se congela en segundo plano.
+        expect(campaign.reload).to have_attributes(status: "running", started_at: nil, total_recipients: 0)
+        expect(EmailCampaignStartJob).to have_been_enqueued.with(campaign.id)
+
+        perform_enqueued_jobs
+        expect(campaign.reload).to have_attributes(status: "running", total_recipients: 1)
+        expect(campaign.started_at).to be_present
         expect(campaign.email_campaign_recipients.pluck(:email)).to eq([ "ana@example.com" ])
         expect(campaign.email_campaign_recipients.first.contact_id).to be_in([ a.id, a.id + 1 ])
       end
@@ -37,7 +44,10 @@ RSpec.describe EmailCampaign do
         expect(campaign.reload).to be_status_scheduled
         expect(campaign.total_recipients).to eq(0)
 
-        travel_to(2.hours.from_now) { EmailCampaignBatchJob.perform_now }
+        travel_to(2.hours.from_now) do
+          perform_enqueued_jobs { EmailCampaignBatchJob.perform_now }
+          EmailCampaignBatchJob.perform_now
+        end
         expect(campaign.reload.total_recipients).to eq(1)
         expect(ses_requests(:send_email).size).to eq(1)
       end
@@ -50,7 +60,7 @@ RSpec.describe EmailCampaign do
         create(:contact, tenant: tenant, email: "c@example.com", source_kind: "web", source_label: "Landing")
 
         campaign = create(:email_campaign, tenant: tenant, audience_filters: { "contact_origin" => "Excel: expo.xlsx" })
-        campaign.launch!
+        perform_enqueued_jobs { campaign.launch! }
         expect(campaign.email_campaign_recipients.pluck(:email)).to contain_exactly("a@example.com", "b@example.com")
       end
 
@@ -65,8 +75,46 @@ RSpec.describe EmailCampaign do
 
         campaign = create(:email_campaign, tenant: tenant,
                                            audience_filters: { "pipeline_stage_id" => stage.id, "lead_source_id" => source.id })
-        campaign.launch!
+        perform_enqueued_jobs { campaign.launch! }
         expect(campaign.email_campaign_recipients.pluck(:email)).to eq([ "si@example.com" ])
+      end
+
+      it "asocia cada destinatario a su oportunidad con actividad más reciente" do
+        contact = create(:contact, tenant: tenant, email: "ana@example.com")
+        create(:opportunity, tenant: tenant, contact: contact, last_activity_at: 3.days.ago)
+        recent = create(:opportunity, tenant: tenant, contact: contact, last_activity_at: 1.hour.ago)
+
+        campaign = create(:email_campaign, tenant: tenant)
+        perform_enqueued_jobs { campaign.launch! }
+        expect(campaign.email_campaign_recipients.sole.opportunity_id).to eq(recent.id)
+      end
+
+      it "congela la audiencia una sola vez y no la congela si se canceló antes" do
+        create(:contact, tenant: tenant, email: "ana@example.com")
+        campaign = create(:email_campaign, tenant: tenant)
+        campaign.launch!
+        campaign.start!
+        campaign.start!
+        expect(campaign.email_campaign_recipients.count).to eq(1)
+
+        other = create(:email_campaign, tenant: tenant)
+        other.launch!
+        other.cancel!
+        perform_enqueued_jobs
+        expect(other.reload.email_campaign_recipients).to be_empty
+        expect(other.started_at).to be_nil
+      end
+
+      it "si el job de la audiencia se perdió, el job recurrente lo vuelve a encolar" do
+        campaign = create(:email_campaign, tenant: tenant)
+        campaign.launch!
+        clear_enqueued_jobs
+
+        EmailCampaignBatchJob.perform_now
+        expect(EmailCampaignStartJob).not_to have_been_enqueued
+
+        travel_to(15.minutes.from_now) { EmailCampaignBatchJob.perform_now }
+        expect(EmailCampaignStartJob).to have_been_enqueued.with(campaign.id)
       end
     end
   end
