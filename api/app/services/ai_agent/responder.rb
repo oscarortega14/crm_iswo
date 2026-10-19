@@ -113,9 +113,7 @@ module AiAgent
       return "sin contacto" if contact.nil? || contact.discarded?
       return "chat en pausa (lo atiende un asesor)" if contact.whatsapp_automation_paused?
       return "el contacto no autorizó WhatsApp" if contact.whatsapp_opted_out?
-      if text_of(message).blank? && (message.inbound_media_kind.nil? || MEDIA_IGNORED.include?(message.inbound_media_kind))
-        return "mensaje sin texto"
-      end
+      return "mensaje sin texto" unless answerable?(message)
       return "hay un mensaje más reciente" if newer_inbound?(message)
       return "límite diario de respuestas" if contact.ai_agent_runs.where(created_at: 24.hours.ago..).count >= DAILY_LIMIT
 
@@ -124,9 +122,17 @@ module AiAgent
 
     def text_of(message) = message.body.to_s.strip
 
-    # Ráfagas: el cliente escribe varios mensajes seguidos; se responde una vez, al último.
+    # Texto, o un archivo al que se le contesta (no stickers, reacciones ni avisos del sistema).
+    def answerable?(message)
+      kind = message.inbound_media_kind
+      text_of(message).present? || (kind.present? && !MEDIA_IGNORED.include?(kind))
+    end
+
+    # Ráfagas: el cliente escribe varios mensajes seguidos; se responde una vez,
+    # al último que tenga respuesta. Un sticker o una reacción después de una
+    # pregunta no la deja sin contestar.
     def newer_inbound?(message)
-      message.contact.whatsapp_messages.direction_in.where("id > ?", message.id).exists?
+      message.contact.whatsapp_messages.direction_in.where("id > ?", message.id).any? { |m| answerable?(m) }
     end
 
     # Llegó otro mensaje mientras el modelo pensaba: lo contesta el job de ese

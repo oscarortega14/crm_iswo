@@ -216,6 +216,30 @@ RSpec.describe AiAgent::Responder do
       expect(described_class.call(message: media("sticker"), client: FakeOpenaiClient.new).status).to eq("skipped")
     end
 
+    it "un sticker o una reacción después de una pregunta no la deja sin respuesta" do
+      question = inbound("¿Cuánto cuesta el diagnóstico?")
+      media("sticker")
+      media("reaction", "reaction" => { "emoji" => "👍" })
+      result = described_class.call(message: question, client: FakeOpenaiClient.new({ content: "Es gratis 😊" }))
+      expect(result.status).to eq("replied")
+
+      # y mientras piensa, un sticker tampoco anula la respuesta
+      other = inbound("¿Y cuánto tarda?")
+      client = FakeOpenaiClient.new({ content: "Unas 8 semanas" })
+      allow(client).to receive(:chat).and_wrap_original do |original, **kwargs|
+        media("sticker")
+        original.call(**kwargs)
+      end
+      expect(described_class.call(message: other, client: client).status).to eq("replied")
+    end
+
+    it "a un aviso del sistema de WhatsApp (p. ej. cambio de número) no le responde" do
+      result = described_class.call(message: media("system", "system" => { "body" => "cambió de número" }),
+                                    client: FakeOpenaiClient.new)
+      expect(result.status).to eq("skipped")
+      expect(WhatsappDeliveryJob).not_to have_received(:perform_later)
+    end
+
     it "el historial le cuenta al modelo que el cliente envió un audio" do
       described_class.call(message: media("audio"), client: FakeOpenaiClient.new)
       client = FakeOpenaiClient.new({ content: "Claro, cuéntame" })

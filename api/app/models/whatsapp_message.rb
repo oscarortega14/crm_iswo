@@ -32,7 +32,10 @@ class WhatsappMessage < ApplicationRecord
 
   SENT_STATUSES = %w[sent delivered read].freeze
   MEDIA_KINDS = { "ptt" => "audio", "voice" => "audio" }.freeze
-  NON_MEDIA_TYPES = %w[text chat button interactive reaction].freeze
+  # Tipos que no son un archivo del cliente: texto, botones, reacciones y avisos
+  # del sistema de WhatsApp (cambio de número, inicio de chat…).
+  NON_MEDIA_TYPES = %w[text chat button interactive reaction system request_welcome e2e_notification
+                       notification_template gp2 call_log revoked].freeze
 
   after_create :mark_contact_whatsapp_opt_in, if: :direction_in?
   after_commit :run_stage_automation, on: %i[create update]
