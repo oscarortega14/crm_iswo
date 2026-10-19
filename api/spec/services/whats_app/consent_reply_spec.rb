@@ -30,5 +30,12 @@ RSpec.describe WhatsApp::ConsentReply do
         expect(described_class.classify(text, answering_campaign: false)).to eq(:opt_out), text
       end
     end
+
+    it "fuera de una campaña, un «Sí» genérico no es autorización; «Sí, autorizo» sí" do
+      [ "Sí", "Acepto", "Sí claro" ].each do |text|
+        expect(described_class.classify(text, answering_campaign: false)).to be_nil, "esperaba nil para #{text.inspect}"
+      end
+      expect(described_class.classify("Sí, autorizo", answering_campaign: false)).to eq(:opt_in)
+    end
   end
 end

@@ -71,13 +71,22 @@ RSpec.describe Notifications::WhatsappMessageNotifier do
     expect { notify(contact: contact) }.to change(Notification, :count).by(1)
   end
 
-  it "un «Sí» se avisa como autorización, aunque haya otro aviso sin leer del mismo contacto" do
+  it "un «Sí» a la campaña se avisa como autorización, aunque haya otro aviso sin leer del mismo contacto" do
     contact = create(:contact, tenant: tenant, owner_user: consultant, first_name: "María", last_name: "Andrade")
     notify(contact: contact)
+    create(:whatsapp_message, tenant: tenant, contact: contact, direction: "out", automated: true,
+                              message_type: "template", template_name: "optin", template_language: "es")
 
     msg = create(:whatsapp_message, tenant: tenant, contact: contact, direction: "in", body: "Sí")
     expect { described_class.call(message: msg) }.to change(Notification, :count).by(1)
     expect(Notification.last).to have_attributes(title: "María Andrade autorizó WhatsApp",
                                                  body: /esperando respuesta/)
+  end
+
+  it "un «Sí» que no responde a una campaña es un mensaje normal" do
+    contact = create(:contact, tenant: tenant, owner_user: consultant, first_name: "María", last_name: "Andrade")
+    msg = create(:whatsapp_message, tenant: tenant, contact: contact, direction: "in", body: "Sí")
+    described_class.call(message: msg)
+    expect(Notification.last.title).to eq("Nuevo mensaje de WhatsApp")
   end
 end

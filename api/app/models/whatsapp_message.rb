@@ -63,6 +63,17 @@ class WhatsappMessage < ApplicationRecord
     MEDIA_KINDS.fetch(type, type)
   end
 
+  # ¿Responde a una campaña? El último mensaje que le enviamos fue una
+  # plantilla y no es un recordatorio de cita pendiente («Cancelar» ahí es
+  # sobre la cita). Si no, un «Sí» o un «No» sueltos contestan una pregunta
+  # del chat (del asistente o de un asesor): no son autorización ni baja.
+  def answering_campaign?
+    last_out = contact.whatsapp_messages.direction_out.where(id: ...id).order(id: :desc).first
+    return false unless last_out&.message_type_template?
+
+    AiAgent::AppointmentReplies.pending_for(contact).nil?
+  end
+
   private
 
   # Un mensaje entrante es la señal más fuerte de consentimiento que existe:
@@ -91,16 +102,6 @@ class WhatsappMessage < ApplicationRecord
 
       contact.mark_whatsapp_opt_in!(source: "reply_stop_in")
     end
-  end
-
-  # ¿Responde a una campaña? El último mensaje que le enviamos fue una
-  # plantilla y no es un recordatorio de cita pendiente («Cancelar» ahí es
-  # sobre la cita). Si no, un «No» suelto contesta una pregunta del chat.
-  def answering_campaign?
-    last_out = contact.whatsapp_messages.direction_out.where(id: ...id).order(id: :desc).first
-    return false unless last_out&.message_type_template?
-
-    AiAgent::AppointmentReplies.pending_for(contact).nil?
   end
 
   # Respuestas automáticas a un mensaje entrante: «Mensaje al autorizar» de una

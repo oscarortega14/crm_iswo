@@ -130,6 +130,15 @@ RSpec.describe WhatsappMessage, type: :model do
       expect(contact.reload.whatsapp_opted_out?).to be(true)
     end
 
+    it "un «Sí» en plena conversación no es autorización ni le quita la baja a nadie" do
+      contact.mark_whatsapp_opt_out!(source: "reply")
+      template_sent!
+      create(:whatsapp_message, :outbound, tenant: tenant, contact: contact, body: "¿Te envío la información?")
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "Sí")
+      expect(contact.reload.whatsapp_opted_out?).to be(true)
+      expect(contact.whatsapp_opt_in_source).not_to eq("reply_confirm")
+    end
+
     it "«Cancelar» a un recordatorio de cita es sobre la cita, no una baja" do
       create(:appointment, tenant: tenant, contact: contact, starts_at: 1.day.from_now, ends_at: 1.day.from_now + 30.minutes,
                            client_reminders: { "24" => { "at" => Time.current.iso8601 } })

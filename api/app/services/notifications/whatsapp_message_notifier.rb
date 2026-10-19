@@ -42,7 +42,9 @@ module Notifications
 
     # Un «Sí» a una campaña se avisa distinto: es un lead listo para atender.
     def confirmation?
-      @confirmation = WhatsApp::ConsentReply.classify(@message.body) == :opt_in if @confirmation.nil?
+      if @confirmation.nil?
+        @confirmation = WhatsApp::ConsentReply.classify(@message.body) == :opt_in && @message.answering_campaign?
+      end
       @confirmation
     end
 

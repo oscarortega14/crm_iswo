@@ -326,10 +326,11 @@ class WebhookProcessorJob < ApplicationJob
   end
 
   # En archivos (audio, imagen…) OpenWA trae el contenido en `body`: se guarda
-  # solo el texto que lo acompaña.
+  # solo el texto que lo acompaña. Cualquier otro tipo (o sin tipo) es texto.
+  OPENWA_FILE_TYPES = %w[ptt audio voice image video document sticker location].freeze
+
   def openwa_inbound_body(data)
-    type = data["type"].to_s
-    return data["body"].to_s if type.blank? || type == "chat"
+    return data["body"].to_s unless OPENWA_FILE_TYPES.include?(data["type"].to_s)
 
     data["caption"].to_s
   end

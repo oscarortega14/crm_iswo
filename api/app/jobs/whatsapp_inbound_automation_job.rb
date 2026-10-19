@@ -9,7 +9,8 @@
 #   1. Respuesta a un recordatorio de cita (AiAgent::AppointmentReplies):
 #      «Confirmo» confirma; «Reprogramar» lo atiende el asistente o el asesor.
 #   2. «Sí» a una campaña con «Mensaje al autorizar» → ese mensaje fijo
-#      (WhatsApp::ConfirmationFollowup) y nada más.
+#      (WhatsApp::ConfirmationFollowup) y nada más. Un «Sí» a una pregunta
+#      del chat no cuenta (WhatsappMessage#answering_campaign?).
 #   3. Si no, y el asistente IA está activo → responde el asistente.
 # ============================================================================
 class WhatsappInboundAutomationJob < ApplicationJob
@@ -25,7 +26,8 @@ class WhatsappInboundAutomationJob < ApplicationJob
       reply = AiAgent::AppointmentReplies.call(message: message)
       return if %i[confirmed reschedule_to_staff].include?(reply)
 
-      if WhatsApp::ConsentReply.classify(message.body) == :opt_in
+      # Solo un «Sí» que responde a la campaña; en una conversación lo atiende el asistente.
+      if WhatsApp::ConsentReply.classify(message.body) == :opt_in && message.answering_campaign?
         return if WhatsApp::ConfirmationFollowup.call(message: message) == :sent
       end
 

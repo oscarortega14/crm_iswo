@@ -10,10 +10,11 @@ module WhatsApp
   # respuestas cortas y completas ("No", "No autorizo", "Stop"…), nunca
   # busca "no" dentro de una frase ("no sé, cuéntame más" → nil).
   #
-  # Negativas explícitas sobre los mensajes ("No autorizo", "Stop", "Darme de
-  # baja") cuentan siempre. Las genéricas ("No", "No gracias", "Cancelar")
-  # solo si responden a una campaña (answering_campaign): en una conversación
-  # con el asistente o un asesor, "No" responde a una pregunta, no es una baja.
+  # Respuestas explícitas sobre los mensajes ("No autorizo", "Stop", "Darme de
+  # baja", "Sí, autorizo") cuentan siempre. Las genéricas ("Sí", "No", "No
+  # gracias", "Cancelar") solo si responden a una campaña (answering_campaign):
+  # en una conversación con el asistente o un asesor contestan una pregunta,
+  # no son baja ni autorización.
   # ============================================================================
   module ConsentReply
     module_function
@@ -30,18 +31,23 @@ module WhatsApp
 
     OPT_OUT = (EXPLICIT_OPT_OUT + GENERIC_OPT_OUT).freeze
 
-    OPT_IN = [
-      "si", "si autorizo", "si lo autorizo", "autorizo", "si acepto", "acepto", "si claro", "claro que si"
-    ].to_set.freeze
+    EXPLICIT_OPT_IN = [ "si autorizo", "si lo autorizo", "autorizo" ].to_set.freeze
+
+    GENERIC_OPT_IN = [ "si", "si acepto", "acepto", "si claro", "claro que si" ].to_set.freeze
+
+    OPT_IN = (EXPLICIT_OPT_IN + GENERIC_OPT_IN).freeze
 
     # :opt_out, :opt_in o nil (respuesta que no es sobre consentimiento).
-    # answering_campaign: false → una negativa genérica no es una baja.
+    # answering_campaign: false → un «Sí» o un «No» genéricos contestan una
+    # pregunta del chat: no son autorización ni baja.
     def classify(text, answering_campaign: true)
       normalized = normalize(text)
       return nil if normalized.blank?
       return :opt_out if EXPLICIT_OPT_OUT.include?(normalized)
-      return :opt_out if answering_campaign && GENERIC_OPT_OUT.include?(normalized)
-      return :opt_in  if OPT_IN.include?(normalized)
+      return :opt_in  if EXPLICIT_OPT_IN.include?(normalized)
+      return nil unless answering_campaign
+      return :opt_out if GENERIC_OPT_OUT.include?(normalized)
+      return :opt_in  if GENERIC_OPT_IN.include?(normalized)
 
       nil
     end
