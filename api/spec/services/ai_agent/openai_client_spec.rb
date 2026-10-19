@@ -44,4 +44,19 @@ RSpec.describe AiAgent::OpenaiClient do
     expect(described_class.configured?).to be(false)
     expect { described_class.new.chat(messages: []) }.to raise_error(described_class::Error, /OPENAI_API_KEY/)
   end
+
+  it "reintenta una vez un fallo pasajero (503) pero no una clave inválida (401)" do
+    client = described_class.new
+    allow(client).to receive(:wait)
+    stub = stub_request(:post, described_class::API_URL)
+           .to_return({ status: 503, body: "<html>Service Unavailable</html>" },
+                      { status: 200, body: { choices: [ { message: { content: "hola" } } ] }.to_json })
+    expect(client.chat(messages: []).content).to eq("hola")
+    expect(stub).to have_been_requested.twice
+
+    WebMock.reset!
+    stub = stub_request(:post, described_class::API_URL).to_return(status: 401, body: { error: { message: "bad key" } }.to_json)
+    expect { client.chat(messages: []) }.to raise_error(described_class::Error, /401/)
+    expect(stub).to have_been_requested.once
+  end
 end

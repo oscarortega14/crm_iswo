@@ -18,7 +18,7 @@ class Notification < ApplicationRecord
   KINDS = %w[
     reminder_due reminder_created reminder_upcoming
     new_lead stage_change duplicate_found
-    whatsapp_message_received
+    whatsapp_message_received ai_agent_error
     ai_agent_hot_lead ai_agent_handoff appointment
     email_campaign_paused
   ].freeze

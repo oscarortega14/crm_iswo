@@ -9,13 +9,19 @@ module AiAgent
   #
   # Devuelve un Response con el mensaje del asistente (texto y/o llamadas a
   # herramientas) y el consumo de tokens, para el registro de costos.
+  #
+  # Un fallo pasajero (sin respuesta, 429 o 5xx) se reintenta una vez tras
+  # RETRY_DELAY; una clave inválida o una petición mal formada, no.
   # ==========================================================================
   class OpenaiClient
     API_URL         = "https://api.openai.com/v1/chat/completions"
     DEFAULT_MODEL   = "gpt-4.1-mini"
     TIMEOUT_SECONDS = 30
+    RETRY_DELAY     = 2
+    RETRY_STATUSES  = [ 429, 500, 502, 503, 504 ].freeze
 
     class Error < StandardError; end
+    class TransientError < Error; end
 
     ToolCall = Struct.new(:id, :name, :arguments, keyword_init: true)
     Response = Struct.new(:content, :tool_calls, :raw_message, :input_tokens, :output_tokens, :model,
@@ -46,9 +52,7 @@ module AiAgent
                max_tokens: max_tokens }
       body[:tools] = tools if tools.any?
 
-      response = connection.post(self.class.api_url, body.to_json)
-      data = JSON.parse(response.body.presence || "{}")
-      raise Error, "OpenAI #{response.status}: #{data.dig('error', 'message') || response.body.to_s.truncate(200)}" unless response.success?
+      data = with_retry { post(body) }
 
       message = data.dig("choices", 0, "message") || {}
       Response.new(
@@ -59,11 +63,36 @@ module AiAgent
         output_tokens: data.dig("usage", "completion_tokens").to_i,
         model:         data["model"] || self.class.model_name
       )
-    rescue Faraday::Error => e
-      raise Error, "OpenAI no respondió: #{e.message}"
     end
 
     private
+
+    def post(body)
+      response = connection.post(self.class.api_url, body.to_json)
+      data = parse_body(response.body)
+      return data if response.success?
+
+      message = "OpenAI #{response.status}: #{data.dig('error', 'message') || response.body.to_s.truncate(200)}"
+      raise(RETRY_STATUSES.include?(response.status) ? TransientError : Error, message)
+    rescue Faraday::Error => e
+      raise TransientError, "OpenAI no respondió: #{e.message}"
+    end
+
+    # Un 502 de un proxy puede venir en HTML.
+    def parse_body(raw)
+      JSON.parse(raw.presence || "{}")
+    rescue JSON::ParserError
+      {}
+    end
+
+    def with_retry
+      yield
+    rescue TransientError
+      wait(RETRY_DELAY)
+      yield
+    end
+
+    def wait(seconds) = sleep(seconds)
 
     def parse_tool_call(tc)
       args = JSON.parse(tc.dig("function", "arguments").presence || "{}")

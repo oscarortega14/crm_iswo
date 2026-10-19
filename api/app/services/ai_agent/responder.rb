@@ -13,6 +13,16 @@ module AiAgent
   #    siempre contesta a un mensaje reciente del cliente, dentro de las 24 h).
   # 4. Registra todo en AiAgentRun (tokens = costo).
   #
+  # Sin pasar por el modelo:
+  # - Audio, foto u otro archivo sin texto → pide que lo escriba; si ya se lo
+  #   pidió en la última hora, pasa el chat a un asesor.
+  # - Si OpenAI falla (tras un reintento), el cliente recibe el aviso de que lo
+  #   atiende una persona, el chat pasa a un asesor y se alerta a los admin
+  #   (máx. una alerta por hora).
+  # Si mientras pensaba llegó otro mensaje del cliente, no envía: responde el
+  # job de ese mensaje, con todo el contexto (salvo que ya haya agendado,
+  # pasado a asesor, etc.).
+  #
   # Modo prueba (#preview): mismas instrucciones y herramientas simuladas, sin
   # enviar nada ni tocar el CRM — lo usa «Probar asistente».
   # ==========================================================================
@@ -22,6 +32,16 @@ module AiAgent
     HISTORY_WINDOW   = 7.days
     DAILY_LIMIT      = 40 # respuestas por contacto por día (protege de bucles y costos)
     HANDOFF_FALLBACK = "Gracias por escribirnos. Te va a responder una persona de nuestro equipo en breve."
+    OPT_OUT_FALLBACK = "Entendido, no te volveremos a escribir por aquí. ¡Que tengas un buen día!"
+    MEDIA_REPLIES = {
+      "audio" => "Por ahora no puedo escuchar audios 🙏 ¿Me lo escribes, por favor?"
+    }.freeze
+    MEDIA_DEFAULT_REPLY = "Por ahora solo puedo leer mensajes de texto 🙏 ¿Me lo cuentas por escrito, por favor?"
+    MEDIA_NOTICE = "aviso_multimedia" # se registra como herramienta en AiAgentRun
+    MEDIA_IGNORED = %w[sticker].freeze
+    ERROR_ALERT_EVERY = 1.hour
+
+    class DeliveryError < StandardError; end
     # Omisiones esperables (asistente apagado, chat en pausa…) no se registran:
     # solo las que sirven para diagnosticar.
     QUIET_SKIPS = [ "asistente inactivo", "chat en pausa (lo atiende un asesor)", "hay un mensaje más reciente",
@@ -52,16 +72,25 @@ module AiAgent
       opportunity = contact.opportunities.kept.where.not(status: %w[won lost merged])
                            .order(last_activity_at: :desc).first
       tools = Tools.new(contact: contact, opportunity: opportunity, scheduler: scheduler)
-      messages = [ system_message(contact, opportunity) ] + history(contact)
+      return reply_to_media(message, contact, opportunity, tools) if text_of(message).blank?
 
+      messages = [ system_message(contact, opportunity) ] + history(contact)
       reply, calls, usage = converse(messages, tools)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
+      reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       return finish(contact, message, "skipped", calls, usage, error: "respuesta vacía") if reply.blank?
+      if superseded?(message, tools, calls)
+        return finish(contact, message, "skipped", calls, usage, error: "llegó un mensaje más reciente")
+      end
 
       sent = deliver(message, contact, opportunity, reply)
+      contact.mark_whatsapp_opt_out!(source: "ai_agent") if tools.opt_out
       finish(contact, message, tools.handoff ? "handoff" : "replied", calls, usage, reply_message: sent)
     rescue OpenaiClient::Error => e
-      finish(contact, message, "error", [], {}, error: e.message)
+      fail_over(message, contact, opportunity, tools, e)
+    rescue DeliveryError => e
+      alert_admins("no se pudo enviar por WhatsApp: #{e.message}")
+      finish(contact, message, "error", calls || [], usage || {}, error: e.message)
     end
 
     def preview(conversation)
@@ -84,16 +113,78 @@ module AiAgent
       return "sin contacto" if contact.nil? || contact.discarded?
       return "chat en pausa (lo atiende un asesor)" if contact.whatsapp_automation_paused?
       return "el contacto no autorizó WhatsApp" if contact.whatsapp_opted_out?
-      return "mensaje sin texto" if message.body.to_s.strip.blank?
+      if text_of(message).blank? && (message.inbound_media_kind.nil? || MEDIA_IGNORED.include?(message.inbound_media_kind))
+        return "mensaje sin texto"
+      end
       return "hay un mensaje más reciente" if newer_inbound?(message)
       return "límite diario de respuestas" if contact.ai_agent_runs.where(created_at: 24.hours.ago..).count >= DAILY_LIMIT
 
       nil
     end
 
+    def text_of(message) = message.body.to_s.strip
+
     # Ráfagas: el cliente escribe varios mensajes seguidos; se responde una vez, al último.
     def newer_inbound?(message)
       message.contact.whatsapp_messages.direction_in.where("id > ?", message.id).exists?
+    end
+
+    # Llegó otro mensaje mientras el modelo pensaba: lo contesta el job de ese
+    # mensaje. Solo si no se hizo nada que haya que confirmarle al cliente.
+    def superseded?(message, tools, calls)
+      return false if tools.handoff || tools.opt_out
+      return false unless calls.all? { |c| Tools::READ_ONLY.include?(c["name"]) }
+
+      newer_inbound?(message)
+    end
+
+    # ---- Audios, fotos y archivos sin texto -------------------------------------
+
+    def reply_to_media(message, contact, opportunity, tools)
+      kind = message.inbound_media_kind
+      if media_notice_sent_recently?(contact)
+        tools.call("pasar_a_asesor", { "motivo" => "Envió #{kind} y el asistente solo lee texto" })
+        sent = deliver(message, contact, opportunity, HANDOFF_FALLBACK)
+        return finish(contact, message, "handoff", [ media_call(kind) ], {}, reply_message: sent)
+      end
+
+      sent = deliver(message, contact, opportunity, MEDIA_REPLIES.fetch(kind, MEDIA_DEFAULT_REPLY))
+      finish(contact, message, "replied", [ media_call(kind) ], {}, reply_message: sent)
+    end
+
+    def media_call(kind) = { "name" => MEDIA_NOTICE, "arguments" => { "tipo" => kind } }
+
+    def media_notice_sent_recently?(contact)
+      contact.ai_agent_runs.where(created_at: 1.hour.ago.., status: "replied")
+             .where("tool_calls @> ?", [ { name: MEDIA_NOTICE } ].to_json).exists?
+    end
+
+    # ---- Fallas de OpenAI -----------------------------------------------------
+
+    # El cliente no se queda sin respuesta: lo atiende un asesor.
+    def fail_over(message, contact, opportunity, tools, error)
+      alert_admins(error.message)
+      tools ||= Tools.new(contact: contact, opportunity: opportunity, scheduler: nil)
+      tools.call("pasar_a_asesor", { "motivo" => "El asistente IA no pudo responder (#{error.message.truncate(80)})" })
+      sent = begin
+        deliver(message, contact, opportunity, HANDOFF_FALLBACK)
+      rescue DeliveryError
+        nil
+      end
+      finish(contact, message, "error", [], {}, reply_message: sent, error: error.message)
+    end
+
+    def alert_admins(detail)
+      key = [ "ai_agent_error_alert", @tenant.id ]
+      return if Rails.cache.exist?(key)
+
+      Rails.cache.write(key, true, expires_in: ERROR_ALERT_EVERY)
+      @tenant.users.active.where(role: "admin").find_each do |user|
+        Notification.create!(
+          tenant: @tenant, user: user, kind: "ai_agent_error", title: "El asistente IA no pudo responder",
+          body: "#{detail.to_s.truncate(160)}. Los chats afectados pasaron a un asesor. Revisa Ajustes → Asistente IA."
+        )
+      end
     end
 
     # ---- Conversación con el modelo -------------------------------------------
@@ -132,17 +223,22 @@ module AiAgent
       known.delete("Nombre") if known["Nombre"] == Contacts::Merger::WHATSAPP_PLACEHOLDER
 
       content = <<~PROMPT
-        Eres #{@config.assistant_name}, y atiendes por WhatsApp a los clientes de #{@tenant.name}.
+        Eres #{@config.assistant_name}, el asistente virtual de #{@tenant.name}, y atiendes por WhatsApp a sus clientes.
         Fecha y hora actual: #{spanish_datetime(now)} (hora de #{now.time_zone.name}).
 
         # Cómo escribir
         #{@config.tone}
         - Mensajes cortos (máximo 3 o 4 líneas). Una sola pregunta a la vez.
+        - Al empezar la conversación, preséntate como el asistente virtual de #{@tenant.name}. Si te preguntan si
+          eres una persona o un bot, di con honestidad que eres un asistente virtual automatizado y ofrece pasarle
+          con una persona del equipo.
+        - Solo atiendes temas de #{@tenant.name}. Si te piden algo ajeno al negocio (tareas, temas generales,
+          otras empresas), dilo amablemente y vuelve a cómo puedes ayudarle.
         - Nunca inventes precios, fechas, servicios ni datos que no estén en la información del negocio.
           Si no lo sabes, dilo y ofrece que un asesor le confirme (herramienta pasar_a_asesor).
         - No prometas descuentos ni condiciones especiales.
-        - Si el cliente pide no recibir más mensajes, despídete amablemente y no insistas.
-        - No digas que eres una inteligencia artificial salvo que te lo pregunten; si preguntan, dilo con honestidad.
+        - Un «no» o «no me interesa» responde a tu pregunta: no es una baja. Solo si el cliente pide claramente no
+          recibir más mensajes, usa no_contactar y despídete amablemente sin insistir.
 
         # Información del negocio
         #{@config.business_info}
@@ -206,6 +302,7 @@ module AiAgent
       contact.whatsapp_messages.where(created_at: HISTORY_WINDOW.ago..).order(created_at: :desc)
              .limit(HISTORY_MESSAGES).to_a.reverse.filter_map do |m|
         text = m.body.presence || (m.message_type_template? ? "[Plantilla enviada: #{m.template_name}]" : nil)
+        text ||= "[El cliente envió: #{m.inbound_media_kind}]" if m.direction_in? && m.inbound_media_kind
         next if text.blank?
 
         { role: m.direction_in? ? "user" : "assistant", content: text.truncate(2000) }
@@ -219,7 +316,7 @@ module AiAgent
         tenant: @tenant, contact: contact, opportunity: opportunity, to_number: message.from_number,
         body: reply, provider: message.provider, automated: true
       )
-      raise OpenaiClient::Error, "No se pudo enviar por WhatsApp (#{result.error_code})" unless result.success?
+      raise DeliveryError, "No se pudo enviar por WhatsApp (#{result.error_code})" unless result.success?
 
       result.message
     end

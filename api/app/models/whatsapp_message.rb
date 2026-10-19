@@ -31,6 +31,8 @@ class WhatsappMessage < ApplicationRecord
   validates :template_name, :template_language, presence: true, if: :message_type_template?
 
   SENT_STATUSES = %w[sent delivered read].freeze
+  MEDIA_KINDS = { "ptt" => "audio", "voice" => "audio" }.freeze
+  NON_MEDIA_TYPES = %w[text chat button interactive reaction].freeze
 
   after_create :mark_contact_whatsapp_opt_in, if: :direction_in?
   after_commit :run_stage_automation, on: %i[create update]
@@ -48,6 +50,16 @@ class WhatsappMessage < ApplicationRecord
     whatsapp_campaign_recipient.present?
   end
 
+  # Tipo de archivo de un mensaje entrante según el payload de Cloud API u
+  # OpenWA: "audio", "image", "video", "document", "sticker", "location"…
+  # nil si es texto, un botón o una reacción.
+  def inbound_media_kind
+    type = (raw_payload.is_a?(Hash) ? raw_payload["type"] : nil).to_s
+    return nil if type.blank? || NON_MEDIA_TYPES.include?(type)
+
+    MEDIA_KINDS.fetch(type, type)
+  end
+
   private
 
   # Un mensaje entrante es la señal más fuerte de consentimiento que existe:
@@ -62,7 +74,7 @@ class WhatsappMessage < ApplicationRecord
   def mark_contact_whatsapp_opt_in
     return unless contact
 
-    case WhatsApp::ConsentReply.classify(body)
+    case WhatsApp::ConsentReply.classify(body, answering_campaign: answering_campaign?)
     when :opt_out
       contact.mark_whatsapp_opt_out!(source: "reply") unless contact.whatsapp_opted_out?
     when :opt_in
@@ -76,6 +88,16 @@ class WhatsappMessage < ApplicationRecord
 
       contact.mark_whatsapp_opt_in!(source: "reply_stop_in")
     end
+  end
+
+  # ¿Responde a una campaña? El último mensaje que le enviamos fue una
+  # plantilla y no es un recordatorio de cita pendiente («Cancelar» ahí es
+  # sobre la cita). Si no, un «No» suelto contesta una pregunta del chat.
+  def answering_campaign?
+    last_out = contact.whatsapp_messages.direction_out.where(id: ...id).order(id: :desc).first
+    return false unless last_out&.message_type_template?
+
+    AiAgent::AppointmentReplies.pending_for(contact).nil?
   end
 
   # Respuestas automáticas a un mensaje entrante: «Mensaje al autorizar» de una

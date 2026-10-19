@@ -21,5 +21,14 @@ RSpec.describe WhatsApp::ConsentReply do
         expect(described_class.classify(text)).to be_nil, "esperaba nil para #{text.inspect}"
       end
     end
+
+    it "fuera de una campaña, un «No» genérico no es baja; las negativas explícitas sí" do
+      [ "No", "no gracias", "No me interesa", "Cancelar" ].each do |text|
+        expect(described_class.classify(text, answering_campaign: false)).to be_nil, "esperaba nil para #{text.inspect}"
+      end
+      [ "No autorizo", "STOP", "Darme de baja", "No me escriban" ].each do |text|
+        expect(described_class.classify(text, answering_campaign: false)).to eq(:opt_out), text
+      end
+    end
   end
 end

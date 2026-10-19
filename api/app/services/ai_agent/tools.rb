@@ -8,7 +8,7 @@ module AiAgent
   # #call(name, args). En modo prueba (dry_run, pantalla «Probar asistente»)
   # no se toca nada: solo se describe lo que se habría hecho.
   #
-  # Fase 1: calificar_lead, guardar_datos_contacto, pasar_a_asesor.
+  # Fase 1: calificar_lead, guardar_datos_contacto, pasar_a_asesor, no_contactar.
   # Fase 2 (si la agenda está activa, AiAgent::Scheduler): consultar_disponibilidad,
   # agendar_cita, reprogramar_cita, cancelar_cita.
   # ==========================================================================
@@ -68,8 +68,21 @@ module AiAgent
             required: %w[motivo]
           }
         }
+      },
+      {
+        type: "function",
+        function: {
+          name: "no_contactar",
+          description: "Registra que el cliente no quiere recibir más mensajes de WhatsApp. Úsala SOLO si lo pide " \
+                       "claramente (p. ej. «no me escriban más», «sáquenme de la lista»); un «no» a una pregunta " \
+                       "o «no me interesa» no es una baja. Después despídete en una frase y no vuelvas a escribir.",
+          parameters: { type: "object", properties: {} }
+        }
       }
     ].freeze
+
+    # Herramientas que solo consultan: no cambian nada en el CRM ni en la agenda.
+    READ_ONLY = %w[consultar_disponibilidad].freeze
 
     CALENDAR_DEFINITIONS = [
       {
@@ -125,7 +138,7 @@ module AiAgent
       }
     ].freeze
 
-    attr_reader :handoff
+    attr_reader :handoff, :opt_out
 
     def initialize(contact:, opportunity:, dry_run: false, scheduler: nil)
       @contact     = contact
@@ -133,6 +146,7 @@ module AiAgent
       @dry_run     = dry_run
       @scheduler   = scheduler
       @handoff     = false
+      @opt_out     = false
     end
 
     def definitions = @scheduler ? DEFINITIONS + CALENDAR_DEFINITIONS : DEFINITIONS
@@ -143,6 +157,7 @@ module AiAgent
       when "calificar_lead"         then qualify(args)
       when "guardar_datos_contacto" then save_contact(args)
       when "pasar_a_asesor"         then hand_off(args)
+      when "no_contactar"           then opt_out!
       when "consultar_disponibilidad" then availability(args)
       when "agendar_cita"           then book(args)
       when "reprogramar_cita"       then reschedule(args)
@@ -220,6 +235,15 @@ module AiAgent
         body: "El asistente IA pasó la conversación: #{args['motivo'].to_s.truncate(160)}"
       )
       "Conversación pasada a un asesor. No vuelvas a responder en este chat."
+    end
+
+    # La baja se registra después de enviar la despedida (AiAgent::Responder):
+    # con el opt-out ya puesto no se le podría escribir.
+    def opt_out!
+      @opt_out = true
+      return "Baja registrada (prueba)" if @dry_run
+
+      "Baja registrada: despídete en una frase. No vuelvas a escribirle."
     end
 
     # ---- Agenda --------------------------------------------------------------

@@ -131,14 +131,105 @@ RSpec.describe AiAgent::Responder do
     expect(contact.reload.whatsapp_automation_paused?).to be(true)
   end
 
-  it "error de OpenAI queda registrado sin enviar nada" do
+  it "si OpenAI falla: el cliente recibe el aviso, el chat pasa a un asesor y se alerta a los admin" do
+    admin = create(:user, :admin, tenant: tenant)
     msg = inbound("Hola")
     client = FakeOpenaiClient.new
-    allow(client).to receive(:chat).and_raise(AiAgent::OpenaiClient::Error, "OpenAI 429: rate limit")
+    allow(client).to receive(:chat).and_raise(AiAgent::OpenaiClient::Error, "OpenAI 401: Incorrect API key")
 
     result = described_class.call(message: msg, client: client)
-    expect(result.run).to have_attributes(status: "error", error: /429/)
+    expect(result.run).to have_attributes(status: "error", error: /401/)
+    expect(result.run.reply_message.body).to eq(described_class::HANDOFF_FALLBACK)
+    expect(contact.reload.whatsapp_automation_paused?).to be(true)
+    expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
+    expect(Notification.find_by!(user: admin, kind: "ai_agent_error").body).to include("401")
+  end
+
+  it "no_contactar: envía la despedida y después registra la baja" do
+    msg = inbound("Por favor no me vuelvan a escribir")
+    client = FakeOpenaiClient.new({ tool_calls: [ { name: "no_contactar", arguments: {} } ] },
+                                  { content: "Entendido, disculpa la molestia. ¡Buen día!" })
+
+    result = described_class.call(message: msg, client: client)
+    expect(result.status).to eq("replied")
+    expect(result.run.reply_message.body).to include("Entendido")
+    expect(contact.reload).to have_attributes(whatsapp_opt_out_source: "ai_agent")
+    expect(contact.whatsapp_opted_out?).to be(true)
+  end
+
+  it "un «No» a su pregunta no silencia al asistente" do
+    create(:whatsapp_message, tenant: tenant, contact: contact, direction: "out", automated: true,
+                              body: "¿Ya tienen presupuesto?", created_at: 1.minute.ago)
+    msg = inbound("No")
+    result = described_class.call(message: msg, client: FakeOpenaiClient.new({ content: "¡Sin problema! ¿Para cuándo?" }))
+    expect(result.status).to eq("replied")
+    expect(contact.reload.whatsapp_opted_out?).to be(false)
+  end
+
+  it "si llega otro mensaje mientras piensa, no envía (responde el job del más reciente)" do
+    msg = inbound("Hola")
+    client = FakeOpenaiClient.new({ content: "¡Hola! ¿En qué te ayudo?" })
+    allow(client).to receive(:chat).and_wrap_original do |original, **kwargs|
+      inbound("¿están?")
+      original.call(**kwargs)
+    end
+
+    result = described_class.call(message: msg, client: client)
+    expect(result.run).to have_attributes(status: "skipped", error: /más reciente/, input_tokens: 1000)
     expect(WhatsappDeliveryJob).not_to have_received(:perform_later)
+  end
+
+  it "si ya pasó a un asesor, envía el aviso aunque haya llegado otro mensaje" do
+    msg = inbound("Quiero hablar con alguien")
+    client = FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Lo pidió" } } ] },
+                                  { content: "Te paso con una persona del equipo." })
+    allow(client).to receive(:chat).and_wrap_original do |original, **kwargs|
+      inbound("gracias") if client.requests.empty?
+      original.call(**kwargs)
+    end
+
+    expect(described_class.call(message: msg, client: client).status).to eq("handoff")
+    expect(WhatsappDeliveryJob).to have_received(:perform_later).once
+  end
+
+  describe "audios, fotos y archivos" do
+    def media(type, payload = {})
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: nil, from_number: "+593991112233",
+                                          to_number: "+5731999999999", raw_payload: { "type" => type }.merge(payload))
+    end
+
+    it "a un audio responde que lo escriba, sin llamar a OpenAI; al segundo, pasa a un asesor" do
+      client = FakeOpenaiClient.new
+      result = described_class.call(message: media("audio"), client: client)
+      expect(result.status).to eq("replied")
+      expect(result.run.reply_message.body).to match(/no puedo escuchar audios/)
+      expect(client.requests).to be_empty
+
+      second = described_class.call(message: media("audio"), client: client)
+      expect(second.status).to eq("handoff")
+      expect(contact.reload.whatsapp_automation_paused?).to be(true)
+      expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
+    end
+
+    it "una foto sin texto recibe el aviso genérico; un sticker se ignora" do
+      expect(described_class.call(message: media("image"), client: FakeOpenaiClient.new).reply).to match(/solo puedo leer/)
+      expect(described_class.call(message: media("sticker"), client: FakeOpenaiClient.new).status).to eq("skipped")
+    end
+
+    it "el historial le cuenta al modelo que el cliente envió un audio" do
+      described_class.call(message: media("audio"), client: FakeOpenaiClient.new)
+      client = FakeOpenaiClient.new({ content: "Claro, cuéntame" })
+      described_class.call(message: inbound("perdón, te escribo"), client: client)
+      expect(client.requests.first[:messages].map { |m| m[:content] }).to include("[El cliente envió: audio]")
+    end
+  end
+
+  it "se presenta como asistente virtual y no atiende temas ajenos al negocio" do
+    client = FakeOpenaiClient.new({ content: "Hola" })
+    described_class.call(message: inbound("hola"), client: client)
+    system = client.requests.first[:messages].first[:content]
+    expect(system).to include("asistente virtual", "Solo atiendes temas de", "no_contactar")
+    expect(system).not_to include("salvo que te lo pregunten")
   end
 
   it "modo prueba no toca el CRM ni envía" do

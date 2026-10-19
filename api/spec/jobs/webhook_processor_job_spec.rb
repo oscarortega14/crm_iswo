@@ -107,6 +107,31 @@ RSpec.describe WebhookProcessorJob, type: :job do
         end
       end
 
+      it "guarda el texto que acompaña a una foto y el tipo de archivo; un audio llega sin texto" do
+        t = create(:tenant)
+        ActsAsTenant.with_tenant(t) { create(:ad_integration, :cloud, tenant: t, account_identifier: "7794189252778687") }
+        messages = [
+          { "from" => "17863559966", "id" => "wamid.img1", "timestamp" => "1758254144", "type" => "image",
+            "image" => { "id" => "media-1", "caption" => "Este es el certificado" } },
+          { "from" => "17863559966", "id" => "wamid.aud1", "timestamp" => "1758254145", "type" => "audio",
+            "audio" => { "id" => "media-2", "voice" => true } }
+        ]
+        payload = { "entry" => [ { "changes" => [ { "value" => {
+          "metadata" => { "display_phone_number" => "15551797781", "phone_number_id" => "7794189252778687" },
+          "messages" => messages
+        } } ] } ] }
+
+        described_class.new.perform("whatsapp_cloud", payload)
+
+        ActsAsTenant.with_tenant(t) do
+          image = WhatsappMessage.find_by!(provider_message_id: "wamid.img1")
+          audio = WhatsappMessage.find_by!(provider_message_id: "wamid.aud1")
+          expect(image).to have_attributes(body: "Este es el certificado", inbound_media_kind: "image")
+          expect(audio.body).to be_blank
+          expect(audio.inbound_media_kind).to eq("audio")
+        end
+      end
+
       it "notifica al dueño del contacto si ya existe con owner_user" do
         t = create(:tenant)
         owner = ActsAsTenant.with_tenant(t) do

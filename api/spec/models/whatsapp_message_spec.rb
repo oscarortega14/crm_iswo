@@ -108,6 +108,36 @@ RSpec.describe WhatsappMessage, type: :model do
   end
 
   describe "opt-out al recibir una negativa" do
+    def template_sent!
+      create(:whatsapp_message, :outbound, tenant: tenant, contact: contact, automated: true, message_type: "template",
+                                           template_name: "autorizacion", template_language: "es")
+    end
+
+    it "un «No» a la plantilla de una campaña es una baja" do
+      template_sent!
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "No")
+      expect(contact.reload.whatsapp_opted_out?).to be(true)
+    end
+
+    it "un «No» en medio de una conversación responde a una pregunta: no es una baja" do
+      template_sent!
+      create(:whatsapp_message, :outbound, tenant: tenant, contact: contact, automated: true,
+                                           body: "¿Ya tienes presupuesto para la certificación?")
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "No")
+      expect(contact.reload.whatsapp_opted_out?).to be(false)
+
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "Stop")
+      expect(contact.reload.whatsapp_opted_out?).to be(true)
+    end
+
+    it "«Cancelar» a un recordatorio de cita es sobre la cita, no una baja" do
+      create(:appointment, tenant: tenant, contact: contact, starts_at: 1.day.from_now, ends_at: 1.day.from_now + 30.minutes,
+                           client_reminders: { "24" => { "at" => Time.current.iso8601 } })
+      template_sent!
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "Cancelar")
+      expect(contact.reload.whatsapp_opted_out?).to be(false)
+    end
+
     it "el botón \"No, autorizo\" registra opt-out y quita el opt-in" do
       contact.mark_whatsapp_opt_in!(source: "import")
 

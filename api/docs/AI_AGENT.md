@@ -36,6 +36,21 @@ Reglas de seguridad:
 - **Una persona que escribe desde el CRM pausa el asistente** en ese chat. Se reanuda con el botón «Asistente en pausa» de la bandeja.
 - Los mensajes del asistente, de las campañas y de los avisos de recordatorio se guardan con `automated = true`. No cuentan como respuesta de una persona.
 - Solo responde a mensajes recientes del cliente, dentro de la ventana de 24 h de WhatsApp, así que usa texto libre sin plantilla.
+- **«No» no es siempre una baja.**
+  - Un «No», «No gracias» o «Cancelar» cuenta como baja solo si responde a una plantilla de campaña (y no a un recordatorio de cita).
+  - En una conversación lo interpreta el asistente. Si el cliente pide claramente que no le escriban, usa `no_contactar`: se despide y registra la baja (`whatsapp_opt_out_source = ai_agent`).
+  - «Stop», «No autorizo» y «Darme de baja» son baja siempre.
+- **Audios, fotos y archivos sin texto.**
+  - Responde, sin llamar a OpenAI, que por ahora solo lee texto.
+  - Si lo vuelven a enviar en menos de una hora, pasa el chat a un asesor.
+  - Se guarda el texto que acompaña a una foto, un video o un documento. Los stickers se ignoran.
+- **Si OpenAI falla:**
+  - se reintenta una vez cuando es un fallo pasajero (sin respuesta, 429 o 5xx);
+  - si vuelve a fallar, el cliente recibe el aviso de que lo atiende una persona y el chat pasa a un asesor;
+  - los admin reciben la alerta «El asistente IA no pudo responder», máximo una por hora;
+  - cuando se resuelva, reanuda los chats con «Asistente en pausa».
+- **Mensaje nuevo mientras piensa.** Si el cliente escribió de nuevo mientras el asistente preparaba la respuesta, no la envía: responde el mensaje más reciente con todo el contexto. La excepción es cuando ya hizo algo que hay que confirmarle (agendar, pasar a asesor, baja).
+- **Se presenta como asistente virtual** y solo atiende temas del negocio.
 
 ## Configuración en el servidor
 
