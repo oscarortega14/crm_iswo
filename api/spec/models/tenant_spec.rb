@@ -108,39 +108,12 @@ RSpec.describe Tenant, type: :model do
       original ? (ENV["WHATSAPP_PROVIDER"] = original) : ENV.delete("WHATSAPP_PROVIDER")
     end
 
-    it "prefiere whatsapp_cloud cuando OpenWA y Cloud tienen credenciales" do
-      tenant = create(:tenant)
-      ActsAsTenant.with_tenant(tenant) do
-        create(:ad_integration, :openwa, tenant: tenant)
-        create(:ad_integration, :cloud, tenant: tenant)
-      end
-
-      expect(tenant.reload.whatsapp_outbound_provider).to eq("whatsapp_cloud")
-    end
-
-    it "usa openwa si solo OpenWA está configurado" do
-      tenant = create(:tenant)
-      ActsAsTenant.with_tenant(tenant) { create(:ad_integration, :openwa, tenant: tenant) }
-
-      expect(tenant.reload.whatsapp_outbound_provider).to eq("openwa")
-    end
-
-    it "respeta WHATSAPP_PROVIDER cuando ambas integraciones existen" do
+    it "siempre es whatsapp_cloud, aunque queden configuraciones viejas de OpenWA" do
       ENV["WHATSAPP_PROVIDER"] = "openwa"
-      tenant = create(:tenant)
-      ActsAsTenant.with_tenant(tenant) do
-        create(:ad_integration, :openwa, tenant: tenant)
-        create(:ad_integration, :cloud, tenant: tenant)
-      end
-
-      expect(tenant.reload.whatsapp_outbound_provider).to eq("openwa")
-    end
-
-    it "respeta settings whatsapp.provider" do
       tenant = create(:tenant, settings: { "whatsapp" => { "provider" => "openwa" } })
       ActsAsTenant.with_tenant(tenant) { create(:ad_integration, :cloud, tenant: tenant) }
 
-      expect(tenant.reload.whatsapp_outbound_provider).to eq("openwa")
+      expect(tenant.reload.whatsapp_outbound_provider).to eq("whatsapp_cloud")
     end
   end
 end

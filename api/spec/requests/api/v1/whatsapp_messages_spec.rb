@@ -14,7 +14,7 @@ RSpec.describe "Api::V1::WhatsappMessages (oportunidad)", type: :request do
   let(:contact) { create(:contact, tenant: tenant) }
   let(:opportunity) { create(:opportunity, tenant: tenant, contact: contact, owner_user: admin) }
 
-  # El .env de desarrollo puede tener WHATSAPP_PROVIDER=openwa que interfiere
+  # El .env de desarrollo puede tener WHATSAPP_PROVIDER definido, que interfiere
   # con la selección del adapter. Lo limpiamos para estos tests.
   around do |example|
     old_provider = ENV.delete("WHATSAPP_PROVIDER")

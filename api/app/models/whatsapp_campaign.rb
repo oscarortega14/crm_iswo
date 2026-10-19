@@ -43,8 +43,7 @@ class WhatsappCampaign < ApplicationRecord
   def launch!
     raise ArgumentError, "Solo se puede lanzar una campaña en borrador" unless status_draft?
     raise ArgumentError, template_not_launchable_reason if template_not_launchable_reason
-    raise ArgumentError, "Falta configurar WhatsApp Cloud API en Ajustes → Integraciones " \
-                          "(las campañas siempre envían por Meta, no por OpenWA)" unless
+    raise ArgumentError, "Falta configurar WhatsApp Cloud API en Ajustes → Integraciones" unless
       tenant.whatsapp_cloud_configured?
 
     contacts = WhatsappCampaigns::AudienceResolver.call(tenant: tenant, filters: audience_filters)

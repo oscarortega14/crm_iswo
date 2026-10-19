@@ -8,7 +8,9 @@ class WhatsappMessage < ApplicationRecord
   include DataClassifiable
 
   DIRECTIONS    = %w[in out].freeze
+  # "openwa": solo historial (OpenWA se quitó del CRM); no se envía por ahí.
   PROVIDERS     = %w[whatsapp_cloud openwa].freeze
+  SENDABLE_PROVIDERS = %w[whatsapp_cloud].freeze
   STATUSES      = %w[pending queued sent delivered read failed].freeze
   MESSAGE_TYPES = %w[text template].freeze
 

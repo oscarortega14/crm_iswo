@@ -34,6 +34,13 @@ RSpec.describe WhatsApp::OutboundSender do
     expect(WhatsappDeliveryJob).to have_received(:perform_later).with(result.message.id)
   end
 
+  it "responder un chat viejo de OpenWA sale por WhatsApp Cloud" do
+    result = described_class.call(tenant: tenant, contact: contact, to_number: "3001234567", body: "Hola",
+                                  provider: "openwa")
+    expect(result.success?).to be(true)
+    expect(result.message.provider).to eq("whatsapp_cloud")
+  end
+
   it "asocia la oportunidad cuando se pasa y actualiza su última actividad" do
     pipeline = create(:pipeline_with_stages, tenant: tenant)
     opportunity = create(:opportunity, tenant: tenant, contact: contact,

@@ -4,7 +4,7 @@ module WhatsApp
   # ==========================================================================
   # WhatsApp::MessageSender — envía un WhatsappMessage outbound.
   # ==========================================================================
-  # Patrón adapter: el servicio elige el adapter (Cloud u OpenWA) según el
+  # Patrón adapter: el servicio elige el adapter (hoy solo Cloud) según el
   # `provider` del WhatsappMessage. Cada adapter expone `#deliver(message)`
   # y devuelve { provider_message_id:, status: }.
   #
@@ -14,13 +14,12 @@ module WhatsApp
   class MessageSender
     class DeliveryError < StandardError; end
 
-    # Mapea provider del modelo (PROVIDERS = %w[whatsapp_cloud openwa]) al
+    # Mapea provider del modelo (WhatsappMessage::SENDABLE_PROVIDERS) al
     # nombre de la clase adapter. Se mantiene "cloud" como alias por
     # compatibilidad con configuraciones antiguas.
     ADAPTERS = {
       "whatsapp_cloud" => "WhatsApp::Adapters::Cloud",
-      "cloud"          => "WhatsApp::Adapters::Cloud",
-      "openwa"         => "WhatsApp::Adapters::OpenWa"
+      "cloud"          => "WhatsApp::Adapters::Cloud"
     }.freeze
 
     def initialize(message)

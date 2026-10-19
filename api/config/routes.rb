@@ -260,8 +260,6 @@ Rails.application.routes.draw do
         post "/whatsapp/cloud",   to: "whatsapp#cloud"
         get  "/whatsapp/cloud",   to: "whatsapp#verify_cloud"
 
-        # WhatsApp — OpenWA (auto-hospedado)
-        post "/whatsapp/openwa",  to: "open_wa#create"
 
         # AWS SES → SNS: entregas, rebotes, quejas, aperturas y clics (email marketing)
         post "/ses",              to: "ses#create"

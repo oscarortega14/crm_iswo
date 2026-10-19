@@ -155,8 +155,7 @@ module Api
           render json: {
             error:   "whatsapp_not_configured",
             message: "Configura el envío saliente en Ajustes → Integraciones: " \
-                     "WhatsApp Cloud API (Phone number ID + access token) " \
-                     "u OpenWA (URL + API Key + Session ID)."
+                     "WhatsApp Cloud API (Phone number ID + access token)."
           }, status: :unprocessable_entity
         when :invalid
           render_unprocessable(result.message)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_02_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_19_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -26,7 +26,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_120000) do
     t.text "last_error_message"
     t.datetime "last_sync_at"
     t.jsonb "metadata", default: {}, null: false
-    t.string "provider", null: false, comment: "meta | google | whatsapp_cloud | openwa"
+    t.string "provider", null: false, comment: "meta | google | whatsapp_cloud"
     t.string "status", default: "active", null: false, comment: "active | paused | error | revoked"
     t.bigint "tenant_id", null: false
     t.datetime "updated_at", null: false
@@ -755,7 +755,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_120000) do
     t.string "media_url"
     t.string "message_type", default: "text", null: false, comment: "text | template"
     t.bigint "opportunity_id"
-    t.string "provider", null: false, comment: "whatsapp_cloud | openwa"
+    t.string "provider", null: false, comment: "whatsapp_cloud | openwa (solo historial)"
     t.string "provider_message_id"
     t.jsonb "raw_payload", default: {}, null: false
     t.datetime "read_at"

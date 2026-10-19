@@ -62,12 +62,6 @@ class Tenant < ApplicationRecord
       base.order(updated_at: :desc).first
   end
 
-  def preferred_openwa_integration
-    base = AdIntegration.unscoped.where(tenant_id: id, provider: :openwa)
-    base.where(status: "active").order(updated_at: :desc).first ||
-      base.order(updated_at: :desc).first
-  end
-
   # Número/línea usado como remitente en mensajes WhatsApp salientes (fallback genérico
   # cuando `whatsapp_outbound_from_number_for` no reconoce el provider).
   def whatsapp_outbound_from_number
@@ -80,24 +74,10 @@ class Tenant < ApplicationRecord
       preferred_whatsapp_cloud_integration&.account_identifier.presence
   end
 
-  # WhatsApp Cloud API vs OpenWA para mensajes salientes.
-  # Prioridad: ENV["WHATSAPP_PROVIDER"] → settings["whatsapp"]["provider"] →
-  # si hay credenciales, preferimos Cloud > OpenWA.
+  # Proveedor de los mensajes salientes de WhatsApp: WhatsApp Cloud API (Meta),
+  # el único soportado (OpenWA se quitó del CRM). Se mantiene el método porque
+  # todo el envío pasa por aquí.
   def whatsapp_outbound_provider
-    exp = ENV["WHATSAPP_PROVIDER"].to_s.strip
-    return exp if %w[whatsapp_cloud openwa].include?(exp)
-
-    override = settings.dig("whatsapp", "provider").to_s.strip
-    return override if %w[whatsapp_cloud openwa].include?(override)
-
-    cloud_i   = preferred_whatsapp_cloud_integration
-    openwa_i  = preferred_openwa_integration
-    cloud_ok  = ad_integration_has_credentials?(cloud_i)
-    openwa_ok = ad_integration_has_credentials?(openwa_i)
-
-    return "whatsapp_cloud" if cloud_ok
-    return "openwa"         if openwa_ok
-
     "whatsapp_cloud"
   end
 
@@ -107,10 +87,6 @@ class Tenant < ApplicationRecord
       whatsapp_cloud_sender_label.presence ||
         whatsapp_outbound_from_number.presence ||
         "whatsapp-cloud"
-    when "openwa"
-      settings.dig("whatsapp", "openwa_number").presence ||
-        preferred_openwa_integration&.account_identifier.presence ||
-        "openwa"
     else
       whatsapp_outbound_from_number
     end

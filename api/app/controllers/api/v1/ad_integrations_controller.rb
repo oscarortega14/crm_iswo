@@ -166,8 +166,7 @@ module Api
             meta_leads_post:           "#{base}/meta",
             google_leads_post:         "#{base}/google",
             whatsapp_cloud_verify_get: "#{base}/whatsapp/cloud",
-            whatsapp_cloud_post:       "#{base}/whatsapp/cloud",
-            whatsapp_openwa_post:      "#{base}/whatsapp/openwa"
+            whatsapp_cloud_post:       "#{base}/whatsapp/cloud"
           }
         }
       end

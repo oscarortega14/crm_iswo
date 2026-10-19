@@ -447,7 +447,7 @@ RSpec.describe "Api::V1::Contacts", type: :request do
 
     it "dry_run cuenta sin persistir" do
       wrote_first = create(:contact, tenant: tenant)
-      create(:whatsapp_message, :inbound, :openwa, tenant: tenant, contact: wrote_first)
+      create(:whatsapp_message, :inbound, :cloud, tenant: tenant, contact: wrote_first)
       # El create dispara el opt-in automático; lo revertimos para simular
       # contactos que escribieron ANTES de que existiera ese callback.
       wrote_first.update_column(:whatsapp_opt_in_at, nil)
@@ -461,7 +461,7 @@ RSpec.describe "Api::V1::Contacts", type: :request do
 
     it "marca opt-in a quien ya escribió y no toca a quien nunca escribió" do
       wrote = create(:contact, tenant: tenant)
-      create(:whatsapp_message, :inbound, :openwa, tenant: tenant, contact: wrote)
+      create(:whatsapp_message, :inbound, :cloud, tenant: tenant, contact: wrote)
       wrote.update_column(:whatsapp_opt_in_at, nil)
       never_wrote = create(:contact, tenant: tenant)
 

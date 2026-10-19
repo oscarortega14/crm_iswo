@@ -42,7 +42,8 @@ module WhatsApp
     end
 
     def call
-      provider = @provider.presence || @tenant.whatsapp_outbound_provider
+      # Un proveedor que ya no envía (p. ej. un chat viejo de OpenWA) responde por el actual.
+      provider = WhatsappMessage::SENDABLE_PROVIDERS.include?(@provider) ? @provider : @tenant.whatsapp_outbound_provider
       # whatsapp_outbound_from_number_for("whatsapp_cloud") siempre devuelve un label no-blank
       # ("whatsapp-cloud") aunque no haya credenciales reales — Meta no usa ese campo en el POST,
       # así que el chequeo de "no configurado" para Cloud tiene que ser explícito.
