@@ -16,18 +16,25 @@ class Rack::Attack
       Rails.cache
     end
 
+  # IP del visitante. Detrás de CloudFront `req.ip` es la del edge; con
+  # TRUST_CLOUDFRONT_VIEWER_IP=true se usa `CloudFront-Viewer-Address` (ver config/initializers/viewer_ip.rb).
+  # Sin la variable, o sin el header, cae a `req.ip` (comportamiento anterior).
+  def self.client_ip(req)
+    ViewerIpMiddleware.viewer_ip(req.env) || req.ip
+  end
+
   safelist("allow-localhost") { |req| req.ip == "127.0.0.1" || req.ip == "::1" }
 
   throttle("webhooks/ip", limit: 60, period: 1.minute) do |req|
-    req.ip if req.path.start_with?("/api/v1/webhooks/")
+    client_ip(req) if req.path.start_with?("/api/v1/webhooks/")
   end
 
   throttle("auth/ip", limit: 10, period: 1.minute) do |req|
     next unless req.post?
 
-    req.ip if req.path == "/api/v1/sessions" ||
-              req.path == "/api/v1/sessions/refresh" ||
-              req.path.start_with?("/api/v1/password/")
+    client_ip(req) if req.path == "/api/v1/sessions" ||
+                      req.path == "/api/v1/sessions/refresh" ||
+                      req.path.start_with?("/api/v1/password/")
   end
 
   throttle("auth/email", limit: 5, period: 1.minute) do |req|
@@ -37,11 +44,11 @@ class Rack::Attack
   end
 
   throttle("public/landings", limit: 200, period: 1.minute) do |req|
-    req.ip if req.path.start_with?("/api/v1/public/")
+    client_ip(req) if req.path.start_with?("/api/v1/public/")
   end
 
   throttle("integrations/ip", limit: 30, period: 1.minute) do |req|
-    req.ip if req.path.start_with?("/api/v1/integrations/")
+    client_ip(req) if req.path.start_with?("/api/v1/integrations/")
   end
 
   self.throttled_responder = lambda do |env|
@@ -52,7 +59,7 @@ class Rack::Attack
         "Content-Type"  => "application/json",
         "Retry-After"   => retry_after.to_s
       },
-      [{ error: "too_many_requests", message: "Demasiadas solicitudes. Intenta en #{retry_after}s." }.to_json]
+      [ { error: "too_many_requests", message: "Demasiadas solicitudes. Intenta en #{retry_after}s." }.to_json ]
     ]
   end
 end
