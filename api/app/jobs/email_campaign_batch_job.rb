@@ -15,8 +15,10 @@ class EmailCampaignBatchJob < ApplicationJob
         ActsAsTenant.with_tenant(campaign.tenant) { start_scheduled(campaign) }
       end
 
-      # Respaldo: si el job que congela la audiencia se perdió o falló, se vuelve a encolar.
-      EmailCampaign.status_running.where(started_at: nil, updated_at: ..STUCK_AFTER.ago).find_each do |campaign|
+      # Respaldo: si el job que congela la audiencia se perdió o falló, se vuelve
+      # a encolar (también si la pausaron mientras se preparaba).
+      EmailCampaign.where(status: %w[running paused], started_at: nil, updated_at: ..STUCK_AFTER.ago)
+                   .find_each do |campaign|
         EmailCampaignStartJob.perform_later(campaign.id)
       end
 

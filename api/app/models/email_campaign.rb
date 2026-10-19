@@ -65,16 +65,24 @@ class EmailCampaign < ApplicationRecord
 
   # Congela la audiencia (lo corre EmailCampaignStartJob). Omite duplicados
   # por correo. Una sola vez: si ya se congeló, se canceló u otro job la está
-  # congelando (fila bloqueada, SKIP LOCKED), no hace nada.
+  # congelando (advisory lock de la transacción), no hace nada.
+  #
+  # No bloquea la fila de la campaña mientras inserta: pausar o cancelar
+  # desde la pantalla responde al instante. Si la cancelaron en medio, sus
+  # destinatarios quedan omitidos al terminar.
   def start!
     transaction do
-      locked = self.class.where(id: id).lock("FOR UPDATE SKIP LOCKED").first
-      next if locked.nil? || locked.audience_ready? || !(locked.status_running? || locked.status_paused?)
+      key = self.class.connection.quote("email_campaign_start:#{id}")
+      next unless self.class.connection.select_value("SELECT pg_try_advisory_xact_lock(hashtext(#{key}))")
+
+      reload
+      next if audience_ready? || !(status_running? || status_paused?)
 
       freeze_audience!
       update_columns(total_recipients: email_campaign_recipients.count, started_at: Time.current,
                      updated_at: Time.current)
     end
+    skip_pending!("campaña cancelada") if reload.status_canceled?
   end
 
   def duplicate!(user)
@@ -99,7 +107,11 @@ class EmailCampaign < ApplicationRecord
 
   def cancel!
     update!(status: "canceled")
-    email_campaign_recipients.status_pending.update_all(status: "skipped", skip_reason: "campaña cancelada")
+    skip_pending!("campaña cancelada")
+  end
+
+  def skip_pending!(reason)
+    email_campaign_recipients.status_pending.update_all(status: "skipped", skip_reason: reason)
   end
 
   private

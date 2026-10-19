@@ -26,16 +26,20 @@ Región: la misma de `AWS_REGION` (la que ya usa ActionMailer).
    En sandbox solo se entrega a correos verificados uno por uno.
 2. **Permisos IAM** del rol/usuario del servidor, además de los que ya tiene para enviar:
    `ses:SendEmail`, `ses:CreateEmailIdentity`, `ses:GetEmailIdentity`.
-3. **Tema SNS** (ej. `ses-marketing-events`) con una suscripción **HTTPS** a
-   `https://iswocrm.com/api/v1/webhooks/ses`. El CRM confirma la suscripción solo.
+3. **Tema SNS** (ej. `ses-marketing-events`), todavía **sin** suscripción. Copia su ARN.
 4. **Configuration set** (ej. `marketing`) con un *event destination* hacia ese tema SNS
    y los eventos: Send, Delivery, Bounce, Complaint, Reject, Open, Click, Rendering failure.
-5. Variables de entorno en Dokku:
+5. Variables de entorno en Dokku (**antes** de crear la suscripción: sin el ARN el CRM rechaza
+   también el mensaje de confirmación de SNS):
 
    ```sh
    dokku config:set crm-iswo-api SES_MARKETING_CONFIGURATION_SET=marketing \
                                 SES_SNS_TOPIC_ARN=arn:aws:sns:us-east-1:XXXXXXXXXXXX:ses-marketing-events
    ```
+
+6. En el tema SNS, crea la suscripción **HTTPS** a `https://iswocrm.com/api/v1/webhooks/ses`.
+   El CRM la confirma solo. Si quedó «Pending confirmation» (p. ej. se creó antes del paso 5),
+   usa *Request confirmation* en la consola de SNS.
 
    Sin `SES_MARKETING_CONFIGURATION_SET` los envíos funcionan, pero los resultados se quedan en «Enviado».
    `SES_SNS_TOPIC_ARN` es **obligatorio en producción**: el webhook rechaza todo aviso que no venga

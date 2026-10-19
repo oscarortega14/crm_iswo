@@ -105,6 +105,37 @@ RSpec.describe EmailCampaign do
         expect(other.started_at).to be_nil
       end
 
+      it "cancelar mientras se congela la audiencia no espera al job y omite a los destinatarios", :truncation do
+        create(:contact, tenant: tenant, email: "ana@example.com")
+        campaign = create(:email_campaign, tenant: tenant)
+        campaign.launch!
+
+        allow(campaign).to receive(:freeze_audience!).and_wrap_original do |original|
+          original.call
+          # Otra conexión (la petición «Cancelar»): con la fila bloqueada esperaría hasta el timeout.
+          Thread.new do
+            ActiveRecord::Base.connection_pool.with_connection do |conn|
+              conn.execute("SET lock_timeout = '2s'")
+              conn.execute("UPDATE email_campaigns SET status = 'canceled' WHERE id = #{campaign.id}")
+            end
+          end.join
+        end
+
+        campaign.start!
+        expect(campaign.reload).to be_status_canceled
+        expect(campaign.email_campaign_recipients.pluck(:status, :skip_reason)).to eq([ [ "skipped", "campaña cancelada" ] ])
+      end
+
+      it "si la pausaron mientras se preparaba y el job se perdió, también se vuelve a encolar" do
+        campaign = create(:email_campaign, tenant: tenant)
+        campaign.launch!
+        campaign.pause!
+        clear_enqueued_jobs
+
+        travel_to(15.minutes.from_now) { EmailCampaignBatchJob.perform_now }
+        expect(EmailCampaignStartJob).to have_been_enqueued.with(campaign.id)
+      end
+
       it "si el job de la audiencia se perdió, el job recurrente lo vuelve a encolar" do
         campaign = create(:email_campaign, tenant: tenant)
         campaign.launch!
