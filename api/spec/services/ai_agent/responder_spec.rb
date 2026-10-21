@@ -248,6 +248,62 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  describe "proceso comercial (hasta comprar y recomendar)" do
+    it "el objetivo es avanzar al siguiente paso; el proceso por defecto se puede reemplazar" do
+      client = FakeOpenaiClient.new({ content: "Hola" })
+      described_class.call(message: inbound("hola"), client: client)
+      system = client.requests.first[:messages].first[:content]
+      expect(system).to include("avanzar en el proceso comercial", "hasta comprar y recomendar", "Siguiente paso",
+                                "registrar_referido")
+
+      tenant.ai_agent_config.update!(sales_process: "Siempre ofrece la demo de ISWO.")
+      client = FakeOpenaiClient.new({ content: "Hola" })
+      described_class.call(message: inbound("otra"), client: client)
+      system = client.requests.first[:messages].first[:content]
+      expect(system).to include("Siempre ofrece la demo de ISWO.")
+      expect(system).not_to include("Objeciones frecuentes")
+    end
+
+    it "a quien ya compró lo atiende como cliente" do
+      opportunity.update_columns(status: "won", closed_at: Time.zone.parse("2026-09-15 10:00"), title: "Licencia ISWO")
+      client = FakeOpenaiClient.new({ content: "Hola" })
+      described_class.call(message: inbound("hola, una pregunta"), client: client)
+      expect(client.requests.first[:messages].first[:content])
+        .to include("Ya es cliente: compró «Licencia ISWO» el 15/09/2026", "pídele que te recomiende")
+    end
+
+    it "registrar_referido: crea el contacto y la oportunidad del recomendado, a nombre del mismo asesor" do
+      referral_source = create(:lead_source, tenant: tenant, kind: "referral", name: "Referido")
+      contact.update!(first_name: "María", country: "EC")
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "registrar_referido",
+                          arguments: { nombre: "Carlos Pérez", empresa: "Alimentos del Sur", telefono: "0987654321",
+                                       nota: "Necesita ISO 22000" } } ] },
+        { content: "¡Gracias por recomendarnos a Carlos!" }
+      )
+      result = described_class.call(message: inbound("Te recomiendo a Carlos Pérez, 0987654321"), client: client)
+
+      referred = tenant.contacts.find_by!(first_name: "Carlos")
+      expect(referred).to have_attributes(last_name: "Pérez", company_name: "Alimentos del Sur", phone_e164: "+593987654321",
+                                          owner_user_id: owner.id, source_kind: "referral",
+                                          source_label: "Referido por María")
+      opp = referred.opportunities.sole
+      expect(opp).to have_attributes(owner_user_id: owner.id, lead_source_id: referral_source.id)
+      expect(opp.description).to eq("Recomendado por María (asistente IA). Necesita ISO 22000")
+      expect(result.run.tool_calls.first["result"]).to include("Recomendación registrada")
+    end
+
+    it "registrar_referido no duplica a quien ya está en el CRM y pide datos si faltan" do
+      create(:contact, tenant: tenant, first_name: "Ana", phone_e164: "+593981112222")
+      tools = AiAgent::Tools.new(contact: contact, opportunity: opportunity)
+
+      expect { expect(tools.call("registrar_referido", { "nombre" => "Ana", "telefono" => "+593981112222" }))
+                 .to include("ya está en el CRM") }.not_to change(Contact, :count)
+      expect(tools.call("registrar_referido", { "nombre" => "Luis", "telefono" => "123" })).to include("celular o el correo")
+      expect(tools.call("registrar_referido", { "nombre" => "", "correo" => "luis@example.com" })).to include("Falta el nombre")
+    end
+  end
+
   it "se presenta como asistente virtual y no atiende temas ajenos al negocio" do
     client = FakeOpenaiClient.new({ content: "Hola" })
     described_class.call(message: inbound("hola"), client: client)

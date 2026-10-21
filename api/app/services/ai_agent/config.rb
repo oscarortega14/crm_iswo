@@ -11,6 +11,8 @@ module AiAgent
   #   business_info    — servicios, precios, proceso, horarios, ubicación…
   #   faq              — preguntas frecuentes con su respuesta
   #   tone             — cómo debe escribir
+  #   sales_process    — proceso comercial: siguiente paso por etapa,
+  #                      objeciones y trato a clientes (hasta comprar y recomendar)
   #   qualification    — qué debe averiguar para calificar al lead
   #   handoff_rules    — cuándo pasarle la conversación a una persona
   #
@@ -23,12 +25,21 @@ module AiAgent
   #   email_enabled, staff_offset_minutes, daily_summary, no_show_followup
   # ==========================================================================
   class Config
-    TEXT_FIELDS = %w[assistant_name business_info faq tone qualification handoff_rules].freeze
+    TEXT_FIELDS = %w[assistant_name business_info faq tone sales_process qualification handoff_rules].freeze
     MAX_LENGTH  = 12_000
 
     DEFAULTS = {
       "tone"          => "Cercano y profesional, en español, con frases cortas como en WhatsApp. " \
                          "Máximo un emoji por mensaje.",
+      "sales_process" => <<~TEXT.strip,
+        Etapas y siguiente paso que propones:
+        - Cliente nuevo o en primer contacto: entiende qué necesita, resuelve sus dudas y califícalo. Siguiente paso: una reunión o demostración con un asesor.
+        - Calificado (ya sabemos qué necesita): agenda la reunión o demostración y confirma que asistirá. Después de la reunión, pregúntale qué le pareció. Siguiente paso: la propuesta.
+        - Con propuesta: haz seguimiento, resuelve sus objeciones y averigua quién decide y para cuándo. Siguiente paso: cerrar; cuando quiera comprar, pásalo a un asesor para el contrato y el pago.
+        - Cliente (ya compró): agradécele, resuelve o dirige sus solicitudes al canal de soporte y, si está satisfecho, pídele que te recomiende a alguien que pueda necesitar lo mismo.
+        - Si no le interesa: respeta su decisión y deja la puerta abierta.
+        Objeciones frecuentes: si dice que es caro, muestra el valor y lo que incluye; si dice que no es el momento, pregunta qué tendría que pasar para retomarlo; si lo tiene que consultar, ofrece información para compartir con quien decide.
+      TEXT
       "qualification" => "Qué necesita, para cuándo lo necesita, tamaño de la empresa, si ya tiene " \
                          "presupuesto y si es quien toma la decisión.",
       "handoff_rules" => "Pasa la conversación a un asesor si el cliente lo pide, si está molesto, si " \
@@ -72,6 +83,7 @@ module AiAgent
     def business_info  = raw["business_info"].to_s.strip
     def faq            = raw["faq"].to_s.strip
     def tone           = raw["tone"].presence || DEFAULTS["tone"]
+    def sales_process  = raw["sales_process"].presence || DEFAULTS["sales_process"]
     def qualification  = raw["qualification"].presence || DEFAULTS["qualification"]
     def handoff_rules  = raw["handoff_rules"].presence || DEFAULTS["handoff_rules"]
 
@@ -183,7 +195,8 @@ module AiAgent
     def as_json(*)
       {
         "enabled" => enabled?, "active" => active?, "assistant_name" => assistant_name,
-        "business_info" => business_info, "faq" => faq, "tone" => tone, "qualification" => qualification,
+        "business_info" => business_info, "faq" => faq, "tone" => tone, "sales_process" => sales_process,
+        "qualification" => qualification,
         "handoff_rules" => handoff_rules, "openai_configured" => OpenaiClient.configured?,
         "model" => OpenaiClient.model_name, "defaults" => DEFAULTS,
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,

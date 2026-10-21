@@ -250,11 +250,18 @@ module AiAgent
         #{@config.business_info}
         #{"\n# Preguntas frecuentes\n#{@config.faq}" if @config.faq.present?}
 
-        # Tu objetivo
-        Resolver las dudas del cliente y calificarlo. Para calificar, averigua de forma natural (sin
-        interrogar): #{@config.qualification}
+        # Tu objetivo: avanzar en el proceso comercial
+        Orienta al cliente para que avance en el proceso comercial, hasta comprar y recomendar. En cada respuesta
+        resuelve su duda y propón el siguiente paso que corresponde a su etapa, sin presionar y sin repetir una
+        propuesta que ya rechazó.
+        #{@config.sales_process}
+
+        # Calificar
+        Averigua de forma natural (sin interrogar): #{@config.qualification}
         Cuando aprendas algo nuevo, usa la herramienta calificar_lead. Si el cliente te da su nombre, correo o
         empresa, guárdalos con guardar_datos_contacto.
+        Si te recomienda a otra persona o empresa, registra cada recomendación con registrar_referido (necesitas
+        su nombre y al menos su teléfono o correo) y agradécele.
 
         # Cuándo pasar a un asesor
         #{@config.handoff_rules}
@@ -264,6 +271,7 @@ module AiAgent
         # Lo que ya sabemos del cliente
         #{known.any? ? known.map { |k, v| "- #{k}: #{v}" }.join("\n") : "- Aún no tenemos sus datos."}
         #{"- Etapa actual en el proceso comercial: #{opportunity.pipeline_stage&.name}" if opportunity}
+        #{customer_line(contact)}
         #{upcoming_line(contact)}
       PROMPT
       { role: "system", content: content.squeeze("\n").strip }
@@ -289,6 +297,17 @@ module AiAgent
         "Si el cliente quiere agendar una reunión o visita, pregúntale qué día y hora le queda bien y usa " \
           "pasar_a_asesor indicando esa preferencia, para que un asesor la confirme."
       end
+    end
+
+    # Ya compró: el asistente lo atiende como cliente (soporte y recomendaciones).
+    def customer_line(contact)
+      return "" if contact.new_record?
+
+      won = contact.opportunities.kept.where(status: "won").order(Arel.sql("closed_at DESC NULLS LAST")).first
+      return "" unless won
+
+      bought = won.closed_at ? " el #{won.closed_at.in_time_zone(@tenant.timezone.presence || 'America/Bogota').to_date.strftime('%d/%m/%Y')}" : ""
+      "- Ya es cliente: compró «#{won.title}»#{bought}. Atiéndelo como cliente y, si está satisfecho, pídele que te recomiende."
     end
 
     def upcoming_line(contact)

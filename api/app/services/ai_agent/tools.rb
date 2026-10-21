@@ -8,7 +8,8 @@ module AiAgent
   # #call(name, args). En modo prueba (dry_run, pantalla «Probar asistente»)
   # no se toca nada: solo se describe lo que se habría hecho.
   #
-  # Fase 1: calificar_lead, guardar_datos_contacto, pasar_a_asesor, no_contactar.
+  # Fase 1: calificar_lead, guardar_datos_contacto, pasar_a_asesor, no_contactar,
+  # registrar_referido.
   # Fase 2 (si la agenda está activa, AiAgent::Scheduler): consultar_disponibilidad,
   # agendar_cita, reprogramar_cita, cancelar_cita.
   # ==========================================================================
@@ -66,6 +67,25 @@ module AiAgent
               motivo: { type: "string", description: "Por qué se pasa a un asesor, en una frase" }
             },
             required: %w[motivo]
+          }
+        }
+      },
+      {
+        type: "function",
+        function: {
+          name: "registrar_referido",
+          description: "Registra en el CRM a una persona o empresa que el cliente te recomendó, para que un asesor " \
+                       "la contacte. Úsala una vez por cada recomendación, con los datos que el cliente te dio.",
+          parameters: {
+            type: "object",
+            properties: {
+              nombre: { type: "string", description: "Nombre de la persona recomendada" },
+              empresa: { type: "string" },
+              telefono: { type: "string", description: "Celular con indicativo si lo dio" },
+              correo: { type: "string" },
+              nota: { type: "string", description: "Qué necesita o por qué lo recomienda, en una frase" }
+            },
+            required: %w[nombre]
           }
         }
       },
@@ -158,6 +178,7 @@ module AiAgent
       when "guardar_datos_contacto" then save_contact(args)
       when "pasar_a_asesor"         then hand_off(args)
       when "no_contactar"           then opt_out!
+      when "registrar_referido"     then register_referral(args)
       when "consultar_disponibilidad" then availability(args)
       when "agendar_cita"           then book(args)
       when "reprogramar_cita"       then reschedule(args)
@@ -244,6 +265,49 @@ module AiAgent
       return "Baja registrada (prueba)" if @dry_run
 
       "Baja registrada: despídete en una frase. No vuelvas a escribirle."
+    end
+
+    # ---- Recomendaciones (referidos) --------------------------------------------
+
+    def register_referral(args)
+      name  = args["nombre"].to_s.strip
+      email = args["correo"].to_s.strip.downcase
+      email = "" unless email.match?(URI::MailTo::EMAIL_REGEXP)
+      phone = referral_e164(args["telefono"])
+      return "Falta el nombre de la persona recomendada." if name.blank?
+      if phone.nil? && email.blank?
+        return "Pídele al cliente el celular o el correo de #{name} (los que dio no son válidos o faltan)."
+      end
+      return "Recomendación registrada (prueba): #{name}" if @dry_run
+
+      tenant = @contact.tenant
+      existing = (phone && tenant.contacts.kept.find_by(phone_e164: phone)) ||
+                 (email.present? && tenant.contacts.kept.find_by("lower(email) = ?", email))
+      return "#{name} ya está en el CRM; un asesor le dará seguimiento. Agradécele al cliente." if existing
+
+      owner = @contact.owner_user || tenant.ai_agent_config.default_owner
+      first_name, last_name = name.split(" ", 2)
+      referred = tenant.contacts.create!(
+        first_name: first_name, last_name: last_name, company_name: args["empresa"].to_s.strip.presence,
+        phone_e164: phone, email: email.presence, country: @contact.country, owner_user: owner,
+        source_kind: "referral", source_label: "Referido por #{@contact.display_name}"
+      )
+      opportunity = Contacts::ProspectOpportunityCreator.call(
+        contact: referred, actor: owner, origin: "ai_agent_referral",
+        lead_source: tenant.lead_sources.active.find_by(kind: "referral")
+      )
+      note = args["nota"].to_s.strip.truncate(300)
+      opportunity&.update!(description: [ "Recomendado por #{@contact.display_name} (asistente IA).", note.presence ].compact.join(" "))
+      "Recomendación registrada: #{referred.display_name}. Un asesor lo contactará; agradécele al cliente."
+    end
+
+    # Celular en E.164; un número local se interpreta en el país del cliente que recomienda.
+    def referral_e164(raw)
+      raw = raw.to_s.strip
+      return nil if raw.blank?
+
+      parsed = Phonelib.parse(raw, @contact.country.presence || "CO")
+      parsed.valid? ? parsed.e164 : nil
     end
 
     # ---- Agenda --------------------------------------------------------------

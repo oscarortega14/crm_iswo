@@ -18,7 +18,7 @@ conversación a un asesor cuando hace falta. Pantalla: **Ajustes → Asistente I
 | Mensaje entrante → espera 8 s (ráfagas) → automatizaciones | `WhatsappMessage#schedule_inbound_automation` → `WhatsappInboundAutomationJob` |
 | «Sí» a una campaña con «Mensaje al autorizar» | `WhatsApp::ConfirmationFollowup` (texto fijo, una vez por destinatario) |
 | Respuesta del asistente | `AiAgent::Responder` (instrucciones + info del negocio + últimos 20 mensajes de 7 días) |
-| Herramientas del CRM | `AiAgent::Tools`: `calificar_lead`, `guardar_datos_contacto`, `pasar_a_asesor` y, con agenda, `consultar_disponibilidad`, `agendar_cita`, `reprogramar_cita`, `cancelar_cita` |
+| Herramientas del CRM | `AiAgent::Tools`: `calificar_lead`, `guardar_datos_contacto`, `pasar_a_asesor`, `no_contactar`, `registrar_referido` y, con agenda, `consultar_disponibilidad`, `agendar_cita`, `reprogramar_cita`, `cancelar_cita` |
 | Agenda | `AiAgent::Scheduler` (horario de atención, duración, anticipación, ocupado en Google + citas del CRM) y `AiAgent::GoogleCalendar` (cuenta de servicio) |
 | Citas | `appointments` (Ajustes → Asistente IA → Próximas citas) |
 | Modelo | `AiAgent::OpenaiClient` (Chat Completions con herramientas) |
@@ -51,6 +51,21 @@ Reglas de seguridad:
   - cuando se resuelva, reanuda los chats con «Asistente en pausa».
 - **Mensaje nuevo mientras piensa.** Si el cliente escribió de nuevo mientras el asistente preparaba la respuesta, no la envía: responde el mensaje más reciente con todo el contexto. La excepción es cuando ya hizo algo que hay que confirmarle (agendar, pasar a asesor, baja).
 - **Se presenta como asistente virtual** y solo atiende temas del negocio.
+
+## Proceso comercial (hasta comprar y recomendar)
+
+El objetivo del asistente es **avanzar al cliente al siguiente paso comercial**, no solo resolver dudas.
+
+- El campo **«Proceso comercial»** de Ajustes → Asistente IA define:
+  - el siguiente paso que propone en cada etapa;
+  - cómo responde las objeciones;
+  - cómo atiende a quien ya es cliente.
+  Trae un texto genérico por defecto; cada empresa lo adapta a su pipeline.
+- **Clientes:** si el contacto tiene una oportunidad **ganada**, el asistente sabe que ya compró. Lo atiende como cliente y, si está satisfecho, le pide recomendaciones.
+- **`registrar_referido`:** cuando alguien recomienda a otra persona, el asistente:
+  - crea el contacto con fuente «Referido» y la etiqueta «Referido por …»;
+  - le abre una oportunidad a nombre del mismo asesor, con la fuente de lead `referral` si existe, y con la nota en la descripción.
+  Busca antes por celular y por correo, para no duplicar. Necesita el nombre y al menos el celular o el correo; un número local se interpreta en el país del cliente que recomienda.
 
 ## Configuración en el servidor
 
