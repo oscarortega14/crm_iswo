@@ -27,8 +27,10 @@ module AiAgent
     def self.pending_for(contact)
       return nil if contact.nil? || contact.new_record?
 
+      # Con algún recordatorio enviado de verdad (no solo omitido).
       contact.appointments.upcoming.where(starts_at: ..WINDOW.from_now, confirmed_at: nil)
-             .where.not(client_reminders: {}).first
+             .where("EXISTS (SELECT 1 FROM jsonb_each(appointments.client_reminders) r " \
+                    "WHERE NOT (r.value ? 'skipped'))").first
     end
 
     def self.normalize(text)

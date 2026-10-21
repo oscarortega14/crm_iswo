@@ -60,10 +60,10 @@ module AiAgent
         description: event_description(contact, opportunity, reason, owner),
         starts_at: starts_at, ends_at: ends_at, time_zone: @zone.tzinfo.name, location: @config["location"]
       )
-      appointment = @tenant.appointments.create!(
-        contact: contact, opportunity: opportunity, owner_user: owner, starts_at: starts_at, ends_at: ends_at,
-        title: "Reunión #{@tenant.name}", notes: reason, google_event_id: event_id, source: "ai_agent"
-      )
+      appointment = create_appointment!(event_id, contact: contact, opportunity: opportunity, owner_user: owner,
+                                                  starts_at: starts_at, ends_at: ends_at, title: "Reunión #{@tenant.name}",
+                                                  notes: reason, google_event_id: event_id, source: "ai_agent",
+                                                  booked_at: Time.current)
       after_booking(appointment)
       appointment
     end
@@ -74,9 +74,17 @@ module AiAgent
       raise Unavailable, "Ese horario ya no está disponible." unless free?(starts_at, ignore: appointment)
 
       ends_at = starts_at + duration
+      previous = { starts_at: appointment.starts_at, ends_at: appointment.ends_at }
       client.move_event(appointment.google_event_id, starts_at: starts_at, ends_at: ends_at,
                                                      time_zone: @zone.tzinfo.name) if appointment.google_event_id
-      appointment.update!(starts_at: starts_at, ends_at: ends_at, confirmed_at: nil, client_reminders: {})
+      begin
+        appointment.update!(starts_at: starts_at, ends_at: ends_at, confirmed_at: nil, client_reminders: {},
+                            booked_at: Time.current)
+      rescue StandardError
+        # La cita no cambió en el CRM: el evento de Google vuelve a su horario.
+        restore_event(appointment.google_event_id, **previous)
+        raise
+      end
       sync_staff_reminder!(appointment)
       notify(appointment, "Cita reprogramada: #{appointment.contact.display_name}")
       appointment
@@ -105,6 +113,27 @@ module AiAgent
 
     def client
       @client ||= GoogleCalendar.new(@config["calendar_id"])
+    end
+
+    # Si la cita no se puede guardar, se borra el evento recién creado en
+    # Google: si no, quedaría un evento sin cita ocupando la agenda.
+    def create_appointment!(event_id, **attrs)
+      @tenant.appointments.create!(**attrs)
+    rescue StandardError
+      begin
+        client.delete_event(event_id)
+      rescue GoogleCalendar::Error => e
+        Rails.logger.warn("[AiAgent::Scheduler] no se pudo borrar el evento #{event_id}: #{e.message}")
+      end
+      raise
+    end
+
+    def restore_event(event_id, starts_at:, ends_at:)
+      return unless event_id
+
+      client.move_event(event_id, starts_at: starts_at, ends_at: ends_at, time_zone: @zone.tzinfo.name)
+    rescue GoogleCalendar::Error => e
+      Rails.logger.warn("[AiAgent::Scheduler] no se pudo devolver el evento #{event_id}: #{e.message}")
     end
 
     def free?(starts_at, ignore: nil)

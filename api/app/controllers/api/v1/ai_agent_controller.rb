@@ -161,7 +161,7 @@ module Api
           label: scheduler.label(appointment.starts_at), contact_id: appointment.contact_id.to_s,
           contact_name: appointment.contact&.display_name, owner_name: appointment.owner_user&.name,
           notes: appointment.notes, source: appointment.source, confirmed_at: appointment.confirmed_at,
-          reminders_sent: appointment.client_reminders.reject { |_, v| v["skipped"] }.keys.map(&:to_i).sort.reverse
+          reminders_sent: appointment.reminders_sent.keys.map(&:to_i).sort.reverse
         }
       end
 

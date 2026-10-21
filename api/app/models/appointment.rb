@@ -25,6 +25,13 @@ class Appointment < ApplicationRecord
   validate :ends_after_start
 
   scope :upcoming, -> { status_scheduled.where(starts_at: Time.current..).order(:starts_at) }
+
+  before_create { self.booked_at ||= created_at || Time.current }
+
+  # Recordatorios que de verdad se enviaron (no los omitidos).
+  def reminders_sent
+    client_reminders.reject { |_, data| data.is_a?(Hash) && data["skipped"] }
+  end
   # Ya pasaron y nadie marcó si el cliente asistió.
   scope :awaiting_outcome, -> { status_scheduled.where(ends_at: ...Time.current).order(:starts_at) }
   scope :overlapping, ->(from, to) { status_scheduled.where("starts_at < ? AND ends_at > ?", to, from) }

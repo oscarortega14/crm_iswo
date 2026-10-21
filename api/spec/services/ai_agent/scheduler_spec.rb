@@ -65,6 +65,28 @@ RSpec.describe AiAgent::Scheduler do
       .to raise_error(described_class::Unavailable)
   end
 
+  it "si la cita no se puede guardar, borra el evento recién creado en Google" do
+    allow_any_instance_of(Appointment).to receive(:save!).and_raise(ActiveRecord::RecordNotSaved, "falló")
+    expect { scheduler.book!(contact: contact, opportunity: nil, starts_at: "2026-10-06T09:00:00-05:00") }
+      .to raise_error(ActiveRecord::RecordNotSaved)
+    expect(calendar.deleted).to eq([ "evt_1" ])
+    expect(Appointment.count).to eq(0)
+  end
+
+  it "reprogramar marca booked_at; si la cita no se guarda, el evento de Google vuelve a su horario" do
+    appointment = scheduler.book!(contact: contact, opportunity: nil, starts_at: "2026-10-06T09:00:00-05:00")
+    original = appointment.starts_at
+
+    travel(1.minute)
+    scheduler.reschedule!(appointment, "2026-10-06T11:00:00-05:00")
+    expect(appointment.reload.booked_at).to be_within(1.second).of(Time.current)
+
+    allow(appointment).to receive(:update!).and_raise(ActiveRecord::RecordInvalid, appointment)
+    expect { scheduler.reschedule!(appointment, "2026-10-06T09:30:00-05:00") }.to raise_error(ActiveRecord::RecordInvalid)
+    expect(calendar.moved.last).to include(event_id: "evt_1", starts_at: appointment.starts_at)
+    expect(appointment.starts_at).not_to eq(original)
+  end
+
   it "reprograma y cancela sobre el mismo evento de Google" do
     appointment = scheduler.book!(contact: contact, opportunity: nil, starts_at: "2026-10-06T09:00:00-05:00")
     scheduler.reschedule!(appointment, "2026-10-07T10:00:00-05:00")

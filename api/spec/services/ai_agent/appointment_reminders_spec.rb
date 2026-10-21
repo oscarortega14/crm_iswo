@@ -65,10 +65,51 @@ RSpec.describe AiAgent::AppointmentReminders do
   end
 
   it "omite el recordatorio de 24 h si la cita se agendó con menos anticipación" do
-    appointment.update_columns(created_at: 20.minutes.ago) # después de «24 h antes» (10:00 del día anterior)
+    appointment.update_columns(booked_at: 20.minutes.ago) # después de «24 h antes» (10:00 del día anterior)
     described_class.dispatch_due!(tenant)
     expect(appointment.reload.client_reminders["24"]).to eq("skipped" => "agendada con menos anticipación")
     expect(WhatsappMessage.direction_out.count).to eq(0)
+  end
+
+  it "sin WhatsApp ni correo no lo marca como enviado: queda omitido con el motivo y avisa al asesor" do
+    tenant.ai_agent_config.update!(reminders: { whatsapp_template_id: nil })
+    contact.update!(email: nil)
+    appointment
+
+    expect(described_class.dispatch_due!(tenant)).to eq(0)
+    entry = appointment.reload.client_reminders["24"]
+    expect(entry["skipped"]).to eq("no se pudo enviar: sin WhatsApp disponible (ventana de 24 h cerrada y sin " \
+                                    "plantilla aprobada) y sin correo")
+    expect(appointment.reminders_sent).to be_empty
+    notification = Notification.find_by!(user: owner, kind: "appointment")
+    expect(notification.title).to include("No se pudo enviar el recordatorio a María")
+    # «Sí» o «Confirmo» no cuentan como respuesta a un recordatorio que no llegó
+    expect(AiAgent::AppointmentReplies.pending_for(contact)).to be_nil
+
+    expect { described_class.dispatch_due!(tenant) }.not_to change(Notification, :count)
+  end
+
+  it "si vencen varios a la vez solo envía el más cercano a la cita" do
+    appointment
+    travel_to(zone.parse("2026-10-06 09:20")) # el job estuvo detenido: vencieron el de 24 h y el de 1 h
+    expect(described_class.dispatch_due!(tenant)).to eq(1)
+    expect(WhatsappMessage.direction_out.count).to eq(1)
+    expect(appointment.reload.client_reminders["24"]).to eq("skipped" => "llegó la hora del de 1 h")
+    expect(appointment.client_reminders["1"]).to include("whatsapp_message_id")
+  end
+
+  it "una cita reprogramada para dentro de poco no recibe el recordatorio de 24 h (cuenta desde que se reprogramó)" do
+    # Creada hace 3 días; a las 10:30 se reprograma para las 13:00 de hoy.
+    appointment.update!(starts_at: zone.parse("2026-10-05 13:00"), ends_at: zone.parse("2026-10-05 13:30"),
+                        booked_at: Time.current, client_reminders: {})
+    described_class.dispatch_due!(tenant)
+    expect(appointment.reload.client_reminders["24"]).to eq("skipped" => "agendada con menos anticipación")
+    expect(WhatsappMessage.direction_out.count).to eq(0)
+
+    travel_to(zone.parse("2026-10-05 12:05"))
+    described_class.dispatch_due!(tenant)
+    expect(appointment.reload.client_reminders["1"]).to include("whatsapp_message_id")
+    expect(WhatsappMessage.direction_out.count).to eq(1)
   end
 
   it "no asistió: envía el mensaje para reagendar una vez" do

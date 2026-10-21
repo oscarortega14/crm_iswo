@@ -7,8 +7,13 @@ module AiAgent
   # Fase 3 del asistente IA. Lo corre AppointmentReminderJob cada 5 minutos.
   #
   # Para cada cita próxima y cada anticipación configurada (p. ej. 24 h y 1 h):
-  #   - Si la cita se agendó con menos anticipación que ese recordatorio, se
-  #     omite (no tiene sentido «mañana es tu cita» si se agendó hace 2 h).
+  #   - Si la cita se agendó (o reprogramó, booked_at) con menos anticipación
+  #     que ese recordatorio, se omite (no tiene sentido «mañana es tu cita» si
+  #     se agendó hace 2 h).
+  #   - Si vencen varios a la vez (el job estuvo detenido, la cita se
+  #     reprogramó…), solo se envía el más cercano a la cita.
+  #   - Si no hay por dónde enviarlo (ni WhatsApp ni correo), no se marca como
+  #     enviado: queda omitido con el motivo y se avisa al asesor.
   #   - WhatsApp: si el cliente escribió en las últimas 24 h → texto libre (sin
   #     costo de plantilla); si no → plantilla aprobada de «recordatorio»
   #     (variables en orden: nombre, fecha y hora, lugar). Sin plantilla y con
@@ -36,19 +41,25 @@ module AiAgent
 
       sent = 0
       @tenant.appointments.status_scheduled.where(starts_at: Time.current..LOOKAHEAD.from_now)
-             .includes(:contact, opportunity: :owner_user).find_each do |appointment|
-        offsets.each do |hours|
-          key = hours.to_s
-          next if appointment.client_reminders[key].present?
-          next if Time.current < appointment.starts_at - hours.hours
-
-          if appointment.created_at > appointment.starts_at - hours.hours
-            record!(appointment, key, "skipped" => "agendada con menos anticipación")
-          else
-            record!(appointment, key, deliver_reminder(appointment, hours))
-            sent += 1
-          end
+             .includes(:contact, :owner_user, opportunity: :owner_user).find_each do |appointment|
+        due = offsets.select do |hours|
+          appointment.client_reminders[hours.to_s].blank? && Time.current >= appointment.starts_at - hours.hours
         end
+        next if due.empty?
+
+        closest = due.min
+        (due - [ closest ]).each do |hours|
+          reason = booked_late?(appointment, hours) ? "agendada con menos anticipación" : "llegó la hora del de #{closest} h"
+          record!(appointment, hours.to_s, "skipped" => reason)
+        end
+        if booked_late?(appointment, closest)
+          record!(appointment, closest.to_s, "skipped" => "agendada con menos anticipación")
+          next
+        end
+
+        result = deliver_reminder(appointment, closest)
+        record!(appointment, closest.to_s, result)
+        sent += 1 unless result["skipped"]
       end
       sent
     end
@@ -70,6 +81,11 @@ module AiAgent
 
     private
 
+    def booked_late?(appointment, hours)
+      (appointment.booked_at || appointment.created_at) > appointment.starts_at - hours.hours
+    end
+
+    # @return [Hash] lo enviado, o { "skipped" => motivo } si no hubo por dónde.
     def deliver_reminder(appointment, hours)
       contact = appointment.contact
       when_text = @scheduler.label(appointment.starts_at)
@@ -84,7 +100,32 @@ module AiAgent
       message = send_whatsapp(appointment, text, @config.reminder_template,
                               [ first_name(contact), when_text, location || @tenant.name ])
       emailed = send_email(appointment, :reminder)
+      return undeliverable!(appointment, hours, when_text) if message.nil? && !emailed
+
       { "at" => Time.current.iso8601, "whatsapp_message_id" => message&.id, "email" => emailed }.compact
+    end
+
+    # Ni WhatsApp ni correo: que el asesor se lo recuerde por su cuenta.
+    def undeliverable!(appointment, hours, when_text)
+      reason = "sin WhatsApp disponible (#{whatsapp_issue(appointment.contact)}) y sin correo"
+      users = appointment.owner_user ? [ appointment.owner_user ] : @tenant.users.where(role: %w[admin manager]).to_a
+      users.each do |user|
+        Notification.create!(
+          tenant: @tenant, user: user, kind: "appointment", resource: appointment.contact,
+          title: "No se pudo enviar el recordatorio a #{appointment.contact.display_name}",
+          body: "Cita del #{when_text} (recordatorio de #{hours} h): #{reason}. Escríbele para recordársela."
+        )
+      end
+      { "at" => Time.current.iso8601, "skipped" => "no se pudo enviar: #{reason}" }
+    end
+
+    def whatsapp_issue(contact)
+      return "no tiene celular" if (contact.phone_e164_safe.presence || contact.phone_normalized_legacy).blank?
+      return "no autorizó WhatsApp" if contact.whatsapp_opted_out?
+      template = @config.reminder_template
+      return "ventana de 24 h cerrada y sin plantilla aprobada" unless window_open?(contact) || (template && approved?(template))
+
+      "falló el envío"
     end
 
     # Texto libre si la ventana de 24 h está abierta; si no, la plantilla.
