@@ -18,7 +18,7 @@ conversación a un asesor cuando hace falta. Pantalla: **Ajustes → Asistente I
 | Mensaje entrante → espera 8 s (ráfagas) → automatizaciones | `WhatsappMessage#schedule_inbound_automation` → `WhatsappInboundAutomationJob` |
 | «Sí» a una campaña con «Mensaje al autorizar» | `WhatsApp::ConfirmationFollowup` (texto fijo, una vez por destinatario) |
 | Respuesta del asistente | `AiAgent::Responder` (instrucciones + info del negocio + últimos 20 mensajes de 7 días) |
-| Herramientas del CRM | `AiAgent::Tools`: `calificar_lead`, `guardar_datos_contacto`, `pasar_a_asesor`, `no_contactar`, `registrar_referido` y, con agenda, `consultar_disponibilidad`, `agendar_cita`, `reprogramar_cita`, `cancelar_cita` |
+| Herramientas del CRM | `AiAgent::Tools`: `calificar_lead`, `guardar_datos_contacto`, `pasar_a_asesor`, `no_contactar`, `registrar_referido`, `registrar_autorizacion_datos` y, con agenda, `consultar_disponibilidad`, `agendar_cita`, `reprogramar_cita`, `cancelar_cita` |
 | Agenda | `AiAgent::Scheduler` (horario de atención, duración, anticipación, ocupado en Google + citas del CRM) y `AiAgent::GoogleCalendar` (cuenta de servicio) |
 | Citas | `appointments` (Ajustes → Asistente IA → Próximas citas) |
 | Modelo | `AiAgent::OpenaiClient` (Chat Completions con herramientas) |
@@ -67,6 +67,33 @@ El objetivo del asistente es **avanzar al cliente al siguiente paso comercial**,
   - le abre una oportunidad a nombre del mismo asesor, con la fuente de lead `referral` si existe, y con la nota en la descripción.
   Busca antes por celular y por correo, para no duplicar. Necesita el nombre y al menos el celular o el correo; un número local se interpreta en el país del cliente que recomienda.
 
+## Datos personales (Ley 1581)
+
+Opción **«Pedir autorización de datos personales»** en Ajustes → Asistente IA (activada por defecto), con el
+texto del **aviso** (incluye el enlace a la política de tratamiento de datos).
+
+- Mientras el contacto no autorice, el asistente resuelve dudas generales, pero `guardar_datos_contacto`,
+  `registrar_referido`, `agendar_cita` y `reprogramar_cita` no se ejecutan: le pide primero la autorización.
+- Con `registrar_autorizacion_datos` (acepta = true) queda `contacts.data_consent_at` y
+  `data_consent_source = ai_agent`; la evidencia (texto del aviso y mensaje del cliente) queda en
+  Auditoría como `contact.data_consent`. Se ve en la lista de contactos («Autorizó datos»).
+- No pide documentos de identidad, datos de salud ni financieros; si el cliente pide borrar sus datos o retira
+  la autorización, pasa el chat a un asesor.
+- El número y los mensajes del chat sí se guardan desde el primer mensaje: los inició el cliente.
+
+## Métricas del piloto
+
+En la tarjeta **Actividad** (últimos 30 días, solo lo que hizo el asistente; `AiAgent::Metrics`):
+conversaciones, leads calificados por temperatura, demos agendadas y realizadas, pasadas a asesor, referidos
+nuevos, autorizaciones de datos y bajas.
+
+## Seguridad de los webhooks
+
+Un webhook rechazado (firma de Meta o SES inválida o ausente, clave de Google Ads incorrecta, secreto sin
+configurar en producción) responde 403, deja `[SECURITY]` en el log y queda como evento de seguridad global
+en `audit_events` (`security.webhook_rejected`, sin tenant): proveedor, motivo, IP, ruta y tamaño, nunca el
+cuerpo ni la firma. Máximo un evento por proveedor e IP cada 10 minutos (`WebhookSecurityAudit`).
+
 ## Configuración en el servidor
 
 ```sh
@@ -98,7 +125,13 @@ Sin `OPENAI_API_KEY` se puede dejar todo configurado; el asistente empieza a res
    - pulsa **Probar conexión**.
 7. Opcional: en **Ajustes → Pipelines**, en la etapa que corresponda (p. ej. «Reunión agendada»), elige el avance automático **«Se agendó una reunión (asistente IA)»**.
 
-Los eventos se crean sin enviar invitaciones (`sendUpdates=none`). Al cliente se le confirma por WhatsApp.
+Los eventos se crean sin enviar invitaciones (`sendUpdates=none`): una cuenta de servicio no puede invitar
+participantes sin delegación de dominio. Al cliente se le confirma por WhatsApp.
+
+**Invitación al asesor:** al agendar, reprogramar o cancelar, el asesor de la cita recibe un correo con la
+invitación de calendario (`.ics`, `AiAgent::CalendarInvite` → `AppointmentMailer#staff_invitation`). Gmail y
+Outlook la muestran con «Sí / No / Quizás» y la agregan a su calendario; el mismo UID actualiza o borra el
+evento. No se envía si el asesor es el dueño del calendario de la agenda (ya ve el evento).
 
 ## Costo
 

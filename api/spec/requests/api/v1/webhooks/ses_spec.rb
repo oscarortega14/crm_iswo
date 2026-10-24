@@ -33,6 +33,7 @@ RSpec.describe "Api::V1::Webhooks::Ses", type: :request do
     allow(verifier).to receive(:authentic?).and_return(false)
     post "/api/v1/webhooks/ses", params: sns("Notification", "Message" => "{}")
     expect(response).to have_http_status(:forbidden)
+    expect(AuditEvent.find_by(action: "security.webhook_rejected").metadata).to include("provider" => "ses")
 
     allow(verifier).to receive(:authentic?).and_return(true)
     stub_const("ENV", ENV.to_h.merge("SES_SNS_TOPIC_ARN" => "arn:aws:sns:us-east-1:1:otro"))

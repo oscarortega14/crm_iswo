@@ -17,6 +17,7 @@ module Api
       class MetaAdsController < BaseController
         include WebhookEnqueue
         include WebhookJsonPayload
+        include WebhookSecurityAudit
 
         skip_before_action :authenticate_user!,            raise: false
         skip_before_action :verify_user_belongs_to_tenant, raise: false
@@ -60,12 +61,14 @@ module Api
         # dejamos pasar (útil en dev). En prod DEBE estar seteado.
         def verify_signature!
           secret = ENV["META_APP_SECRET"].to_s
-          return head :forbidden if secret.blank? && Rails.env.production?
+          return reject_webhook!(provider: "meta_ads", reason: "missing_secret") if secret.blank? && Rails.env.production?
           return if secret.blank?
 
           signature = request.headers["X-Hub-Signature-256"].to_s
           expected  = "sha256=" + OpenSSL::HMAC.hexdigest("SHA256", secret, request.raw_post)
-          head :forbidden unless ActiveSupport::SecurityUtils.secure_compare(signature, expected)
+          return if ActiveSupport::SecurityUtils.secure_compare(signature, expected)
+
+          reject_webhook!(provider: "meta_ads", reason: signature.blank? ? "missing_signature" : "invalid_signature")
         end
       end
     end

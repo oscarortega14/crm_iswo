@@ -64,6 +64,35 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     expect(json.dig("meta", "last_30_days")).to include("replies" => 2, "handoffs" => 1, "input_tokens" => 1000)
   end
 
+  it "métricas del piloto: conversaciones, leads por nivel, demos, transferencias, referidos, autorizaciones y bajas" do
+    pipeline = create(:pipeline_with_stages, tenant: tenant)
+    a = create(:contact, tenant: tenant, data_consent_at: 1.day.ago, data_consent_source: "ai_agent")
+    b = create(:contact, tenant: tenant, whatsapp_opt_out_at: 2.days.ago, whatsapp_opt_out_source: "ai_agent")
+    old = create(:contact, tenant: tenant, data_consent_at: 40.days.ago, data_consent_source: "ai_agent")
+    AiAgentRun.create!(tenant: tenant, contact: a, status: "replied")
+    AiAgentRun.create!(tenant: tenant, contact: a, status: "handoff")
+    AiAgentRun.create!(tenant: tenant, contact: b, status: "replied", tool_calls: [
+      { name: "registrar_referido", arguments: {}, result: "Recomendación registrada: Ana. Un asesor lo contactará" },
+      { name: "registrar_referido", arguments: {}, result: "Luis ya está en el CRM; un asesor le dará seguimiento." }
+    ])
+    AiAgentRun.create!(tenant: tenant, contact: old, status: "replied", created_at: 40.days.ago)
+    hot = create(:opportunity, :skip_bant_recalc, tenant: tenant, contact: a, pipeline: pipeline,
+                                                  pipeline_stage: pipeline.pipeline_stages.first, temperature: "hot")
+    manual = create(:opportunity, :skip_bant_recalc, tenant: tenant, contact: b, pipeline: pipeline,
+                                                     pipeline_stage: pipeline.pipeline_stages.first, temperature: "warm")
+    hot.opportunity_logs.create!(tenant: tenant, action: "classify", changes_data: { source: "ai_agent", temperature: "hot" })
+    manual.opportunity_logs.create!(tenant: tenant, action: "classify", changes_data: { source: "manual" })
+    create(:appointment, tenant: tenant, contact: a, source: "ai_agent", status: "completed")
+    create(:appointment, tenant: tenant, contact: b, source: "ai_agent")
+    create(:appointment, tenant: tenant, contact: b, source: "user")
+
+    get "/api/v1/ai_agent/activity", headers: auth_headers(manager)
+    expect(json.dig("meta", "metrics")).to eq(
+      "conversations" => 2, "leads" => { "cold" => 0, "warm" => 0, "hot" => 1 }, "demos" => 2,
+      "demos_completed" => 1, "handoffs" => 1, "referrals" => 1, "consents" => 1, "opt_outs" => 1
+    )
+  end
+
   describe "activación y pausas en bloque" do
     let(:human)  { create(:contact, tenant: tenant) }
     let(:auto)   { create(:contact, tenant: tenant) }

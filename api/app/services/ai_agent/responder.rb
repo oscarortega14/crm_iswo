@@ -71,7 +71,7 @@ module AiAgent
 
       opportunity = contact.opportunities.kept.where.not(status: %w[won lost merged])
                            .order(last_activity_at: :desc).first
-      tools = Tools.new(contact: contact, opportunity: opportunity, scheduler: scheduler)
+      tools = Tools.new(contact: contact, opportunity: opportunity, scheduler: scheduler, trigger_message: message)
       return reply_to_media(message, contact, opportunity, tools) if text_of(message).blank?
 
       messages = [ system_message(contact, opportunity) ] + history(contact)
@@ -263,6 +263,8 @@ module AiAgent
         Si te recomienda a otra persona o empresa, registra cada recomendación con registrar_referido (necesitas
         su nombre y al menos su teléfono o correo) y agradécele.
 
+        #{privacy_instructions(contact)}
+
         # Cuándo pasar a un asesor
         #{@config.handoff_rules}
         #{scheduling_instructions}
@@ -275,6 +277,32 @@ module AiAgent
         #{upcoming_line(contact)}
       PROMPT
       { role: "system", content: content.squeeze("\n").strip }
+    end
+
+    # Ley 1581: autorización antes de guardar datos y minimización (RFC-001 v2 §13 y §16).
+    def privacy_instructions(contact)
+      consent =
+        if !@config.consent_required?
+          ""
+        elsif contact.data_consent_at
+          "El cliente ya autorizó el tratamiento de sus datos personales: no vuelvas a pedírselo."
+        else
+          <<~TEXT.strip
+            El cliente aún no ha autorizado el tratamiento de sus datos personales. Antes de pedirle o guardar sus
+            datos (nombre, correo, empresa, cargo), de agendar o de registrar recomendaciones, pídele la
+            autorización una sola vez con este aviso, sin cambiar su sentido:
+            «#{@config.privacy_notice}»
+            Registra su respuesta con registrar_autorizacion_datos. Mientras no autorice, puedes resolver sus dudas
+            generales sobre el negocio.
+          TEXT
+        end
+      <<~TEXT.strip
+        # Datos personales
+        #{consent}
+        - No pidas documentos de identidad, datos de salud ni información financiera personal. Si el cliente los
+          envía, no los repitas ni los guardes.
+        - Si pide que borren sus datos o retira su autorización, usa pasar_a_asesor.
+      TEXT
     end
 
     def scheduler

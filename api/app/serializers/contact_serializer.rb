@@ -70,6 +70,8 @@ class ContactSerializer < ApplicationSerializer
 
   attribute :email_opt_out_source, &:email_opt_out_source
   attribute :email_opt_out_at, &:email_opt_out_at
+  attribute :data_consent_at, &:data_consent_at
+  attribute :data_consent_source, &:data_consent_source
 
   attribute :full_name do |c|
     [c.first_name, c.last_name].compact.join(" ").strip.presence || c.company.presence || "—"

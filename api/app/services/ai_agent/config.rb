@@ -15,6 +15,9 @@ module AiAgent
   #                      objeciones y trato a clientes (hasta comprar y recomendar)
   #   qualification    — qué debe averiguar para calificar al lead
   #   handoff_rules    — cuándo pasarle la conversación a una persona
+  #   privacy_notice   — aviso de autorización de datos (Ley 1581) que el
+  #                      asistente pide antes de guardar datos del cliente
+  #   consent_required — pedir esa autorización (por defecto sí)
   #
   # Agenda (fase 2, AiAgent::Scheduler) en settings["ai_agent"]["calendar"]:
   #   calendar_id, duration_minutes, work_days (0=domingo…6), start_time,
@@ -25,7 +28,8 @@ module AiAgent
   #   email_enabled, staff_offset_minutes, daily_summary, no_show_followup
   # ==========================================================================
   class Config
-    TEXT_FIELDS = %w[assistant_name business_info faq tone sales_process qualification handoff_rules].freeze
+    TEXT_FIELDS = %w[assistant_name business_info faq tone sales_process qualification handoff_rules
+                     privacy_notice].freeze
     MAX_LENGTH  = 12_000
 
     DEFAULTS = {
@@ -44,7 +48,10 @@ module AiAgent
                          "presupuesto y si es quien toma la decisión.",
       "handoff_rules" => "Pasa la conversación a un asesor si el cliente lo pide, si está molesto, si " \
                          "pide una cotización formal o un descuento, o si pregunta algo que no está en " \
-                         "la información del negocio."
+                         "la información del negocio.",
+      "privacy_notice" => "Para ayudarte y hacerte seguimiento guardaremos los datos que nos compartas (nombre, " \
+                          "empresa, correo y esta conversación), según nuestra política de tratamiento de datos " \
+                          "personales. ¿Nos autorizas?"
     }.freeze
 
     CALENDAR_DEFAULTS = {
@@ -86,6 +93,10 @@ module AiAgent
     def sales_process  = raw["sales_process"].presence || DEFAULTS["sales_process"]
     def qualification  = raw["qualification"].presence || DEFAULTS["qualification"]
     def handoff_rules  = raw["handoff_rules"].presence || DEFAULTS["handoff_rules"]
+    def privacy_notice = raw["privacy_notice"].presence || DEFAULTS["privacy_notice"]
+
+    # Sin definir: sí se pide la autorización (Ley 1581).
+    def consent_required? = raw["consent_required"].nil? || ActiveModel::Type::Boolean.new.cast(raw["consent_required"]) == true
 
     def calendar
       CALENDAR_DEFAULTS.merge((raw["calendar"] || {}).compact)
@@ -118,6 +129,9 @@ module AiAgent
       next_config["calendar"] = normalize_calendar(attrs["calendar"]) if attrs.key?("calendar")
       next_config["reminders"] = normalize_reminders(attrs["reminders"]) if attrs.key?("reminders")
       next_config["enabled"] = ActiveModel::Type::Boolean.new.cast(attrs["enabled"]) == true if attrs.key?("enabled")
+      if attrs.key?("consent_required")
+        next_config["consent_required"] = ActiveModel::Type::Boolean.new.cast(attrs["consent_required"]) == true
+      end
       TEXT_FIELDS.each do |field|
         next unless attrs.key?(field)
 
@@ -197,7 +211,8 @@ module AiAgent
         "enabled" => enabled?, "active" => active?, "assistant_name" => assistant_name,
         "business_info" => business_info, "faq" => faq, "tone" => tone, "sales_process" => sales_process,
         "qualification" => qualification,
-        "handoff_rules" => handoff_rules, "openai_configured" => OpenaiClient.configured?,
+        "handoff_rules" => handoff_rules, "privacy_notice" => privacy_notice,
+        "consent_required" => consent_required?, "openai_configured" => OpenaiClient.configured?,
         "model" => OpenaiClient.model_name, "defaults" => DEFAULTS,
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,

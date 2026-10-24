@@ -18,6 +18,8 @@ module Api
       #   Notification            → SesEventJob.
       # ========================================================================
       class SesController < BaseController
+        include WebhookSecurityAudit
+
         skip_before_action :authenticate_user!,            raise: false
         skip_before_action :verify_user_belongs_to_tenant, raise: false
         skip_before_action :resolve_tenant!,               raise: false
@@ -27,7 +29,7 @@ module Api
         def create
           raw = request.raw_post
           message = JSON.parse(raw)
-          return head :forbidden unless trusted?(raw, message)
+          return reject_webhook!(provider: "ses", reason: "invalid_signature") unless trusted?(raw, message)
 
           case message["Type"]
           when "SubscriptionConfirmation" then confirm_subscription(message)

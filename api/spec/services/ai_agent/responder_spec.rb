@@ -5,7 +5,11 @@ require "rails_helper"
 RSpec.describe AiAgent::Responder do
   let(:tenant)  { ActsAsTenant.current_tenant }
   let(:owner)   { create(:user, :consultant, tenant: tenant) }
-  let(:contact) { create(:contact, tenant: tenant, first_name: "Contacto", last_name: nil, phone_e164: "+593991112233", owner_user: owner) }
+  # Ya autorizó el tratamiento de datos (Ley 1581); ver «autorización de datos».
+  let(:contact) do
+    create(:contact, tenant: tenant, first_name: "Contacto", last_name: nil, phone_e164: "+593991112233",
+                     owner_user: owner, data_consent_at: 1.day.ago, data_consent_source: "ai_agent")
+  end
   let(:pipeline) { create(:pipeline_with_stages, tenant: tenant) }
   let!(:opportunity) do
     create(:opportunity, :skip_bant_recalc, tenant: tenant, contact: contact, owner_user: owner, pipeline: pipeline,
@@ -301,6 +305,72 @@ RSpec.describe AiAgent::Responder do
                  .to include("ya está en el CRM") }.not_to change(Contact, :count)
       expect(tools.call("registrar_referido", { "nombre" => "Luis", "telefono" => "123" })).to include("celular o el correo")
       expect(tools.call("registrar_referido", { "nombre" => "", "correo" => "luis@example.com" })).to include("Falta el nombre")
+    end
+  end
+
+  describe "autorización de datos (Ley 1581)" do
+    before { contact.update!(data_consent_at: nil, data_consent_source: nil) }
+
+    it "sin autorización: pide el aviso y no guarda datos ni registra referidos hasta que acepte" do
+      client = FakeOpenaiClient.new(
+        { tool_calls: [
+          { name: "guardar_datos_contacto", arguments: { nombre: "María", empresa: "Textiles SA" } },
+          { name: "registrar_referido", arguments: { nombre: "Ana", telefono: "+593981112222" } }
+        ] },
+        { content: "Antes de guardar tus datos, ¿nos autorizas?" }
+      )
+      described_class.call(message: inbound("Soy María de Textiles SA"), client: client)
+
+      system = client.requests.first[:messages].first[:content]
+      expect(system).to include("aún no ha autorizado", "política de tratamiento de datos", "documentos de identidad")
+      expect(client.requests.first[:tools].map { |t| t.dig(:function, :name) }).to include("registrar_autorizacion_datos")
+      expect(client.requests.last[:messages].select { |m| m[:role] == "tool" }.map { |m| m[:content] })
+        .to all(include("Falta la autorización"))
+      expect(contact.reload).to have_attributes(first_name: "Contacto", company_name: nil)
+      expect(Contact.where(first_name: "Ana")).to be_empty
+    end
+
+    it "al aceptar queda la fecha en el contacto y la evidencia (aviso y mensaje) en auditoría" do
+      tenant.ai_agent_config.update!(privacy_notice: "Autorizas a ISWO a tratar tus datos (iswo.com.co/datos)?")
+      msg = inbound("Sí, autorizo")
+      client = FakeOpenaiClient.new(
+        { tool_calls: [
+          { name: "registrar_autorizacion_datos", arguments: { acepta: true } },
+          { name: "guardar_datos_contacto", arguments: { nombre: "María" } }
+        ] },
+        { content: "¡Gracias, María!" }
+      )
+      described_class.call(message: msg, client: client)
+
+      expect(contact.reload).to have_attributes(data_consent_source: "ai_agent", first_name: "María")
+      expect(contact.data_consent_at).to be_within(5.seconds).of(Time.current)
+      event = AuditEvent.find_by!(action: "contact.data_consent", entity_id: contact.id)
+      expect(event.metadata).to include("notice" => "Autorizas a ISWO a tratar tus datos (iswo.com.co/datos)?",
+                                        "trigger_message_id" => msg.id, "channel" => "whatsapp")
+
+      client = FakeOpenaiClient.new({ content: "¿En qué más te ayudo?" })
+      described_class.call(message: inbound("otra pregunta"), client: client)
+      expect(client.requests.first[:messages].first[:content]).to include("ya autorizó")
+    end
+
+    it "si no acepta, no se registra nada; si el tenant no pide autorización, no hay aviso ni bloqueo" do
+      tools = AiAgent::Tools.new(contact: contact, opportunity: opportunity)
+      expect(tools.call("registrar_autorizacion_datos", { "acepta" => false })).to include("no guardes sus datos")
+      expect(contact.reload.data_consent_at).to be_nil
+
+      tenant.ai_agent_config.update!(consent_required: false)
+      client = FakeOpenaiClient.new({ tool_calls: [ { name: "guardar_datos_contacto", arguments: { nombre: "María" } } ] },
+                                    { content: "¡Listo!" })
+      described_class.call(message: inbound("Soy María"), client: client)
+      expect(client.requests.first[:messages].first[:content]).not_to include("aún no ha autorizado")
+      expect(client.requests.first[:tools].map { |t| t.dig(:function, :name) }).not_to include("registrar_autorizacion_datos")
+      expect(contact.reload.first_name).to eq("María")
+    end
+
+    it "al fusionar contactos se conserva la autorización más antigua" do
+      other = create(:contact, tenant: tenant, first_name: "Otro", data_consent_at: 3.days.ago, data_consent_source: "ai_agent")
+      Contacts::Merger.call(survivor: contact, absorbed: other)
+      expect(contact.reload.data_consent_at).to be_within(1.second).of(other.data_consent_at)
     end
   end
 

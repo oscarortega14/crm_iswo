@@ -1,0 +1,10 @@
+Hola<%= " #{@owner.name}" if @owner.name.present? %>,
+
+<% if @canceled %>Se canceló la reunión con <%= @contact.display_name %> (<%= @when %>).
+Abre la invitación adjunta para quitarla de tu calendario.
+<% else %>Tienes una reunión con <%= @contact.display_name %>: <%= @when %>.
+<% if @location %>Lugar / enlace: <%= @location %>
+<% end %><% if @appointment.notes.present? %>Motivo: <%= @appointment.notes %>
+<% end %>
+Acepta la invitación adjunta para agregarla a tu calendario.
+<% end %>

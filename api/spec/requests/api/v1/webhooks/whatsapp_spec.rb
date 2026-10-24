@@ -71,6 +71,29 @@ RSpec.describe "Api::V1::Webhooks::Whatsapp", type: :request do
              headers: { "Content-Type" => "application/json", "X-Hub-Signature-256" => "sha256=bad" }
         expect(response).to have_http_status(:forbidden)
       end
+
+      it "una firma inválida queda como evento de seguridad, sin el cuerpo ni la firma" do
+        post "/api/v1/webhooks/whatsapp/cloud",
+             params: raw,
+             headers: { "Content-Type" => "application/json", "X-Hub-Signature-256" => "sha256=bad" }
+
+        event = AuditEvent.find_by!(action: "security.webhook_rejected")
+        expect(event).to have_attributes(tenant_id: nil, entity_type: "Webhook", ip_address: "127.0.0.1")
+        expect(event.metadata).to include("provider" => "whatsapp_cloud", "reason" => "invalid_signature",
+                                          "path" => "/api/v1/webhooks/whatsapp/cloud")
+        expect(event.metadata.to_json).not_to include("sha256=bad", "WABA_ID")
+      end
+
+      it "sin firma: motivo missing_signature; una ráfaga desde la misma IP deja un solo evento" do
+        store = ActiveSupport::Cache::MemoryStore.new
+        allow(Rails).to receive(:cache).and_return(store)
+        3.times do
+          post "/api/v1/webhooks/whatsapp/cloud", params: raw, headers: { "Content-Type" => "application/json" }
+        end
+        expect(response).to have_http_status(:forbidden)
+        expect(AuditEvent.where(action: "security.webhook_rejected").pluck(:metadata))
+          .to match([ hash_including("reason" => "missing_signature") ])
+      end
     end
 
     it "400 si el body no es JSON válido" do

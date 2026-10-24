@@ -9,7 +9,7 @@ module AiAgent
   # no se toca nada: solo se describe lo que se habría hecho.
   #
   # Fase 1: calificar_lead, guardar_datos_contacto, pasar_a_asesor, no_contactar,
-  # registrar_referido.
+  # registrar_referido y registrar_autorizacion_datos (Ley 1581).
   # Fase 2 (si la agenda está activa, AiAgent::Scheduler): consultar_disponibilidad,
   # agendar_cita, reprogramar_cita, cancelar_cita.
   # ==========================================================================
@@ -101,6 +101,23 @@ module AiAgent
       }
     ].freeze
 
+    # Autorización de datos personales (Ley 1581): sin ella no se guardan datos,
+    # no se agenda ni se registran referidos (AiAgent::Config#consent_required?).
+    CONSENT_DEFINITION = {
+      type: "function",
+      function: {
+        name: "registrar_autorizacion_datos",
+        description: "Registra la respuesta del cliente al aviso de tratamiento de datos personales. Úsala solo " \
+                     "cuando responda a ese aviso: acepta=true si autoriza, false si no.",
+        parameters: {
+          type: "object",
+          properties: { acepta: { type: "boolean" } },
+          required: %w[acepta]
+        }
+      }
+    }.freeze
+    NEEDS_CONSENT = %w[guardar_datos_contacto registrar_referido agendar_cita reprogramar_cita].freeze
+
     # Herramientas que solo consultan: no cambian nada en el CRM ni en la agenda.
     READ_ONLY = %w[consultar_disponibilidad].freeze
 
@@ -160,25 +177,42 @@ module AiAgent
 
     attr_reader :handoff, :opt_out
 
-    def initialize(contact:, opportunity:, dry_run: false, scheduler: nil)
+    def initialize(contact:, opportunity:, dry_run: false, scheduler: nil, trigger_message: nil)
       @contact     = contact
       @opportunity = opportunity
       @dry_run     = dry_run
       @scheduler   = scheduler
+      @trigger_message = trigger_message
       @handoff     = false
       @opt_out     = false
     end
 
-    def definitions = @scheduler ? DEFINITIONS + CALENDAR_DEFINITIONS : DEFINITIONS
+    def definitions
+      list = @scheduler ? DEFINITIONS + CALENDAR_DEFINITIONS : DEFINITIONS
+      consent_required? ? list + [ CONSENT_DEFINITION ] : list
+    end
+
+    def consent_required? = @contact.tenant.ai_agent_config.consent_required?
+
+    # Falta la autorización. En modo prueba no se bloquea: no hay contacto real.
+    def consent_missing?
+      consent_required? && !@dry_run && !@consent_given && @contact.data_consent_at.nil?
+    end
 
     # @return [String] resultado para el modelo (texto corto)
     def call(name, args)
+      if NEEDS_CONSENT.include?(name) && consent_missing?
+        return "Falta la autorización de datos del cliente. Pídesela con el aviso de tratamiento de datos y, " \
+               "si acepta, usa registrar_autorizacion_datos; si no acepta, no guardes sus datos."
+      end
+
       case name
       when "calificar_lead"         then qualify(args)
       when "guardar_datos_contacto" then save_contact(args)
       when "pasar_a_asesor"         then hand_off(args)
       when "no_contactar"           then opt_out!
       when "registrar_referido"     then register_referral(args)
+      when "registrar_autorizacion_datos" then record_consent(args)
       when "consultar_disponibilidad" then availability(args)
       when "agendar_cita"           then book(args)
       when "reprogramar_cita"       then reschedule(args)
@@ -265,6 +299,28 @@ module AiAgent
       return "Baja registrada (prueba)" if @dry_run
 
       "Baja registrada: despídete en una frase. No vuelvas a escribirle."
+    end
+
+    # Evidencia (Ley 1581): fecha y canal en el contacto; texto del aviso y
+    # mensaje del cliente en audit_events «contact.data_consent».
+    def record_consent(args)
+      accepted = ActiveModel::Type::Boolean.new.cast(args["acepta"]) == true
+      unless accepted
+        return "No autorizó: respeta su decisión. Sigue resolviendo sus dudas, pero no guardes sus datos ni " \
+               "agendes; si quiere avanzar, ofrécele hablar con un asesor."
+      end
+      @consent_given = true
+      return "Autorización registrada (prueba)" if @dry_run
+      return "Ya tenía la autorización registrada." if @contact.data_consent_at
+
+      @contact.update!(data_consent_at: Time.current, data_consent_source: "ai_agent")
+      AuditLogger.record!(
+        tenant: @contact.tenant, user: nil, action: "contact.data_consent", entity_type: "Contact",
+        entity_id: @contact.id,
+        metadata: { source: "ai_agent", channel: "whatsapp", trigger_message_id: @trigger_message&.id,
+                    notice: @contact.tenant.ai_agent_config.privacy_notice }.compact
+      )
+      "Autorización registrada. Agradécele y continúa."
     end
 
     # ---- Recomendaciones (referidos) --------------------------------------------

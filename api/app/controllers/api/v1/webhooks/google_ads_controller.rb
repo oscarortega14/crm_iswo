@@ -13,6 +13,7 @@ module Api
       class GoogleAdsController < BaseController
         include WebhookEnqueue
         include WebhookJsonPayload
+        include WebhookSecurityAudit
 
         skip_before_action :authenticate_user!,            raise: false
         skip_before_action :verify_user_belongs_to_tenant, raise: false
@@ -38,11 +39,13 @@ module Api
 
         def verify_key!
           configured = ENV["GOOGLE_ADS_WEBHOOK_KEY"].to_s
-          return head :forbidden if configured.blank? && Rails.env.production?
+          return reject_webhook!(provider: "google_ads", reason: "missing_secret") if configured.blank? && Rails.env.production?
           return if configured.blank?
 
           provided = params[:key].to_s
-          head :forbidden unless ActiveSupport::SecurityUtils.secure_compare(configured, provided)
+          return if ActiveSupport::SecurityUtils.secure_compare(configured, provided)
+
+          reject_webhook!(provider: "google_ads", reason: provided.blank? ? "missing_key" : "invalid_key")
         end
       end
     end

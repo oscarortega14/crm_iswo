@@ -84,9 +84,19 @@ module Contacts
         @survivor.whatsapp_opt_in_source = @absorbed.whatsapp_opt_in_source
       end
       merge_email_opt_out!
+      merge_data_consent!
       return unless @absorbed.respond_to?(:whatsapp_opt_out_at) && @absorbed.whatsapp_opt_out_at.present?
 
       @survivor.whatsapp_opt_out_at ||= @absorbed.whatsapp_opt_out_at
+    end
+
+    # La autorización de datos (Ley 1581) más antigua de los dos.
+    def merge_data_consent!
+      return if @absorbed.data_consent_at.blank?
+      return if @survivor.data_consent_at.present? && @survivor.data_consent_at <= @absorbed.data_consent_at
+
+      @survivor.data_consent_at     = @absorbed.data_consent_at
+      @survivor.data_consent_source = @absorbed.data_consent_source
     end
 
     # Una baja de correos de cualquiera se respeta si comparten el mismo correo.

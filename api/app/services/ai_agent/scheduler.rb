@@ -9,7 +9,8 @@ module AiAgent
   #   Google Calendar (freeBusy) y en las citas del CRM.
   # - book!: vuelve a comprobar que el horario siga libre, crea el evento en
   #   Google y la cita (Appointment), mueve la oportunidad si alguna etapa
-  #   tiene el disparador «se agendó una reunión» y avisa al asesor.
+  #   tiene el disparador «se agendó una reunión» y avisa al asesor (campana,
+  #   recordatorio e invitación de calendario por correo).
   # - cancel! / reschedule!: sobre la próxima cita del contacto.
   # ==========================================================================
   class Scheduler
@@ -87,6 +88,7 @@ module AiAgent
       end
       sync_staff_reminder!(appointment)
       notify(appointment, "Cita reprogramada: #{appointment.contact.display_name}")
+      invite_owner(appointment, "REQUEST")
       appointment
     end
 
@@ -95,6 +97,7 @@ module AiAgent
       appointment.update!(status: "canceled", canceled_at: Time.current)
       appointment.staff_reminder&.update!(status: "done") if appointment.staff_reminder&.status_pending?
       notify(appointment, "Cita cancelada: #{appointment.contact.display_name}")
+      invite_owner(appointment, "CANCEL")
       appointment
     end
 
@@ -228,6 +231,19 @@ module AiAgent
       end
       sync_staff_reminder!(appointment)
       notify(appointment, "Nueva cita: #{appointment.contact.display_name}")
+      invite_owner(appointment, "REQUEST")
+    end
+
+    # Invitación de calendario por correo al asesor (AiAgent::CalendarInvite).
+    # Si el calendario de la agenda es el del propio asesor, ya ve el evento.
+    def invite_owner(appointment, method)
+      owner = appointment.owner_user
+      return if owner.nil? || owner.email.blank? || !(owner.active? && owner.kept?)
+      return if owner.email.casecmp?(@config["calendar_id"].to_s.strip)
+
+      AppointmentMailer.with(appointment: appointment, tenant: @tenant, method: method).staff_invitation.deliver_later
+    rescue StandardError => e
+      Rails.logger.warn("[AiAgent::Scheduler] invitación al asesor (cita #{appointment.id}): #{e.class}: #{e.message}")
     end
 
     def notify(appointment, title)

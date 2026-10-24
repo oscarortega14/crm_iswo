@@ -8,7 +8,7 @@ module Api
     #   GET   /api/v1/ai_agent           configuración (admin/manager)
     #   PATCH /api/v1/ai_agent           guardar / activar (admin)
     #   POST  /api/v1/ai_agent/test      probar con una conversación simulada (admin)
-    #   GET   /api/v1/ai_agent/activity  últimas respuestas y consumo (admin/manager)
+    #   GET   /api/v1/ai_agent/activity  últimas respuestas, consumo y métricas del piloto (admin/manager)
     #   POST  /api/v1/ai_agent/chats     pausar / reanudar el asistente en todos los chats (admin)
     #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google (admin)
     #   GET   /api/v1/ai_agent/appointments             próximas citas (admin/manager)
@@ -24,7 +24,7 @@ module Api
       def update
         authorize :ai_agent, :update?
         attrs = params.require(:ai_agent).permit(
-          :enabled, :default_owner_id, *AiAgent::Config::TEXT_FIELDS,
+          :enabled, :default_owner_id, :consent_required, *AiAgent::Config::TEXT_FIELDS,
           calendar: [ :calendar_id, :duration_minutes, :start_time, :end_time, :min_notice_hours, :max_days_ahead,
                       :location, { work_days: [] } ],
           reminders: [ :whatsapp_template_id, :no_show_template_id, :email_enabled, :staff_offset_minutes,
@@ -144,7 +144,8 @@ module Api
               errors:        totals.where(status: "error").count,
               input_tokens:  totals.sum(:input_tokens),
               output_tokens: totals.sum(:output_tokens)
-            }
+            },
+            metrics: AiAgent::Metrics.new(current_tenant, since: since).call
           }
         }
       end

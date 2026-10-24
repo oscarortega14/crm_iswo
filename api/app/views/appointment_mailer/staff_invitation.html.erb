@@ -1,0 +1,13 @@
+<h2 style="margin-top:0;">Hola<%= " #{@owner.name}" if @owner.name.present? %>,</h2>
+<% if @canceled %>
+  <p>Se canceló la reunión con <strong><%= @contact.display_name %></strong> (<%= @when %>).</p>
+  <p>Abre la invitación adjunta para quitarla de tu calendario.</p>
+<% else %>
+  <p>Tienes una reunión con <strong><%= @contact.display_name %></strong>:</p>
+  <p style="background:#f3f4f6; padding:12px 16px; border-radius:8px; font-size:16px;">
+    <strong><%= @when.capitalize %></strong>
+    <% if @location %><br><span class="muted">Lugar / enlace: <%= @location %></span><% end %>
+    <% if @appointment.notes.present? %><br><span class="muted">Motivo: <%= @appointment.notes %></span><% end %>
+  </p>
+  <p>Acepta la invitación adjunta para agregarla a tu calendario.</p>
+<% end %>

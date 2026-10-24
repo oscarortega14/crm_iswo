@@ -98,6 +98,29 @@ RSpec.describe AiAgent::Scheduler do
     expect(calendar.deleted).to eq([ "evt_1" ])
   end
 
+  it "invitación de calendario al asesor: al agendar, reprogramar y cancelar" do
+    appointment = nil
+    expect { appointment = scheduler.book!(contact: contact, opportunity: nil, starts_at: "2026-10-06T09:00:00-05:00") }
+      .to have_enqueued_mail(AppointmentMailer, :staff_invitation)
+      .with(params: { appointment: anything, tenant: tenant, method: "REQUEST" }, args: [])
+    expect { scheduler.reschedule!(appointment, "2026-10-07T10:00:00-05:00") }
+      .to have_enqueued_mail(AppointmentMailer, :staff_invitation)
+      .with(params: { appointment: appointment, tenant: tenant, method: "REQUEST" }, args: [])
+    expect { scheduler.cancel!(appointment) }
+      .to have_enqueued_mail(AppointmentMailer, :staff_invitation)
+      .with(params: { appointment: appointment, tenant: tenant, method: "CANCEL" }, args: [])
+  end
+
+  it "no envía invitación si el asesor es el dueño del calendario de la agenda o no hay asesor" do
+    tenant.ai_agent_config.update!(calendar: tenant.ai_agent_config.calendar.merge("calendar_id" => owner.email.upcase))
+    expect { scheduler.book!(contact: contact, opportunity: nil, starts_at: "2026-10-06T09:00:00-05:00") }
+      .not_to have_enqueued_mail(AppointmentMailer, :staff_invitation)
+
+    contact.update!(owner_user: nil)
+    expect { scheduler.book!(contact: contact.reload, opportunity: nil, starts_at: "2026-10-07T09:00:00-05:00") }
+      .not_to have_enqueued_mail(AppointmentMailer, :staff_invitation)
+  end
+
   it "recordatorio al asesor: se crea al agendar, se mueve al reprogramar y se cierra al cancelar" do
     tenant.ai_agent_config.update!(reminders: { staff_offset_minutes: 60 })
     pipeline = create(:pipeline_with_stages, tenant: tenant)

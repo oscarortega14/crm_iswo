@@ -29,6 +29,30 @@ RSpec.describe AppointmentMailer do
     expect(mail.from).to eq([ "info@iswo.com.co" ])
   end
 
+  it "invitación al asesor con .ics: mismo UID al reprogramar y CANCEL al cancelar" do
+    owner = create(:user, :consultant, tenant: tenant, name: "Paula Ruiz", email: "paula@iswo.com.co")
+    appointment.update!(owner_user: owner, notes: "Demo SIG, ISO 9001; con gerente")
+
+    mail = described_class.with(appointment: appointment, tenant: tenant, method: "REQUEST").staff_invitation
+    expect(mail.to).to eq([ "paula@iswo.com.co" ])
+    expect(mail.subject).to start_with("Reunión con María").and end_with("— martes 6 de octubre, 10:00 a. m.")
+    expect(mail.text_part.body.to_s).to include("Hola Paula Ruiz", "Acepta la invitación")
+    ics = mail.attachments["invitacion.ics"]
+    expect(ics.mime_type).to eq("text/calendar")
+    raw = ics.body.decoded
+    body = raw.gsub(/\r?\n /, "")
+    expect(body).to include("METHOD:REQUEST", "UID:appointment-#{appointment.id}@", "DTSTART:20261006T150000Z",
+                            "DTEND:20261006T153000Z", "ATTENDEE;CN=Paula Ruiz;", "mailto:paula@iswo.com.co",
+                            "Motivo: Demo SIG\\, ISO 9001\\; con gerente", "LOCATION:https://meet.google.com/abc",
+                            "STATUS:CONFIRMED")
+    expect(raw.split(/\r?\n/)).to all(satisfy { |line| line.bytesize <= 75 })
+
+    canceled = described_class.with(appointment: appointment, tenant: tenant, method: "CANCEL").staff_invitation
+    expect(canceled.subject).to start_with("Cancelada:")
+    expect(canceled.attachments["invitacion.ics"].body.decoded)
+      .to include("METHOD:CANCEL", "STATUS:CANCELLED", "UID:appointment-#{appointment.id}@")
+  end
+
   it "no asistió y resumen diario" do
     expect(described_class.with(appointment: appointment, tenant: tenant).no_show.subject).to include("Reagendamos")
     user = create(:user, :admin, tenant: tenant)
