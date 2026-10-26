@@ -395,6 +395,15 @@ RSpec.describe AiAgent::Responder do
     expect(AiAgentRun.count).to eq(0)
   end
 
+  it "sin agenda conectada pasa la preferencia de horario a un asesor y no dice que quedó agendada" do
+    client = FakeOpenaiClient.new({ content: "Hola" })
+    described_class.call(message: inbound("quiero una demo"), client: client)
+
+    system = client.requests.first[:messages].first[:content]
+    expect(system).to include("pasar_a_asesor indicando esa preferencia", "nunca digas que la reunión quedó agendada")
+    expect(client.requests.first[:tools].map { |t| t[:function][:name] }).not_to include("agendar_cita")
+  end
+
   describe "agenda (Google Calendar)" do
     let(:calendar) { FakeGoogleCalendar.new }
     let(:zone) { ActiveSupport::TimeZone["America/Bogota"] }

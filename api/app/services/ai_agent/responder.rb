@@ -318,12 +318,14 @@ module AiAgent
           Puedes agendar reuniones de #{minutes} minutos con un asesor. Cuando el cliente quiera una reunión:
           1) usa consultar_disponibilidad (con «desde» si pidió un día), 2) ofrécele 2 o 3 horarios de la lista,
           3) cuando elija, usa agendar_cita con el inicio exacto de la lista y confirma fecha y hora.
+          No digas que la reunión quedó agendada si agendar_cita no lo confirmó.
           Si quiere cambiar o cancelar su cita, usa reprogramar_cita o cancelar_cita.
           #{"Lugar o enlace de la reunión: #{@config.calendar['location']}" if @config.calendar['location'].present?}
         TEXT
       else
         "Si el cliente quiere agendar una reunión o visita, pregúntale qué día y hora le queda bien y usa " \
-          "pasar_a_asesor indicando esa preferencia, para que un asesor la confirme."
+          "pasar_a_asesor indicando esa preferencia, para que un asesor la confirme. Tú no puedes agendar: " \
+          "nunca digas que la reunión quedó agendada o confirmada; dile que un asesor le confirmará ese horario."
       end
     end
 
