@@ -111,7 +111,7 @@ module Api
         render json: { data: { status: appointment.status, no_show_followup_at: appointment.reload.no_show_followup_at } }
       end
 
-      # body: { messages: [{ role: "user"|"assistant", content }] }
+      # body: { messages: [{ role: "user"|"assistant", content }], consent: bool }
       def test
         authorize :ai_agent, :test?
         unless AiAgent::OpenaiClient.configured?
@@ -124,7 +124,8 @@ module Api
         end
 
         messages = Array(params[:messages]).map { |m| m.permit(:role, :content).to_h }
-        result = AiAgent::Responder.preview(tenant: current_tenant, messages: messages)
+        consent = ActiveModel::Type::Boolean.new.cast(params[:consent]) == true
+        result = AiAgent::Responder.preview(tenant: current_tenant, messages: messages, consent: consent)
         render json: { data: { reply: result.reply, status: result.status, tool_calls: result.tool_calls } }
       rescue AiAgent::OpenaiClient::Error => e
         render json: { error: "ai_error", message: e.message }, status: :bad_gateway

@@ -54,8 +54,9 @@ module AiAgent
     def self.call(message:, client: OpenaiClient.new) = new(tenant: message.tenant, client: client).respond_to(message)
 
     # messages: [{ "role" => "user"|"assistant", "content" => "…" }] (pantalla de prueba)
-    def self.preview(tenant:, messages:, client: OpenaiClient.new)
-      new(tenant: tenant, client: client).preview(messages)
+    # consent: el cliente de prueba ya autorizó sus datos en esta conversación.
+    def self.preview(tenant:, messages:, consent: false, client: OpenaiClient.new)
+      new(tenant: tenant, client: client).preview(messages, consent: consent)
     end
 
     def initialize(tenant:, client:)
@@ -93,8 +94,8 @@ module AiAgent
       finish(contact, message, "error", calls || [], usage || {}, error: e.message)
     end
 
-    def preview(conversation)
-      contact = @tenant.contacts.new(first_name: "Cliente de prueba")
+    def preview(conversation, consent: false)
+      contact = @tenant.contacts.new(first_name: "Cliente de prueba", data_consent_at: (Time.current if consent))
       tools = Tools.new(contact: contact, opportunity: nil, dry_run: true, scheduler: scheduler)
       history = Array(conversation).last(HISTORY_MESSAGES).map do |m|
         { role: m["role"] == "assistant" ? "assistant" : "user", content: m["content"].to_s.truncate(2000) }

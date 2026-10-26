@@ -367,6 +367,26 @@ RSpec.describe AiAgent::Responder do
       expect(contact.reload.first_name).to eq("María")
     end
 
+    it "en modo prueba también bloquea hasta que el cliente de prueba autorice" do
+      blocked = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "guardar_datos_contacto", arguments: { nombre: "Oscar" } } ] },
+        { content: "Antes de guardar tus datos, ¿nos autorizas?" }
+      )
+      result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "Soy Oscar" } ],
+                                       client: blocked)
+      expect(result.tool_calls.first["result"]).to include("Falta la autorización")
+      expect(blocked.requests.first[:messages].first[:content]).to include("aún no ha autorizado")
+
+      allowed = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "guardar_datos_contacto", arguments: { correo: "oscar@prueba.com" } } ] },
+        { content: "¡Gracias, Oscar!" }
+      )
+      result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "Soy Oscar" } ],
+                                       consent: true, client: allowed)
+      expect(result.tool_calls.first["result"]).to include("Datos guardados (prueba)")
+      expect(allowed.requests.first[:messages].first[:content]).to include("ya autorizó")
+    end
+
     it "al fusionar contactos se conserva la autorización más antigua" do
       other = create(:contact, tenant: tenant, first_name: "Otro", data_consent_at: 3.days.ago, data_consent_source: "ai_agent")
       Contacts::Merger.call(survivor: contact, absorbed: other)

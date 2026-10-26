@@ -194,9 +194,10 @@ module AiAgent
 
     def consent_required? = @contact.tenant.ai_agent_config.consent_required?
 
-    # Falta la autorización. En modo prueba no se bloquea: no hay contacto real.
+    # Falta la autorización. También en modo prueba, para que la prueba muestre
+    # el aviso igual que en WhatsApp (la pantalla envía si ya autorizó).
     def consent_missing?
-      consent_required? && !@dry_run && !@consent_given && @contact.data_consent_at.nil?
+      consent_required? && !@consent_given && @contact.data_consent_at.nil?
     end
 
     # @return [String] resultado para el modelo (texto corto)
