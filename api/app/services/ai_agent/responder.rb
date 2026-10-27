@@ -209,7 +209,10 @@ module AiAgent
         messages << response.raw_message
         response.tool_calls.each do |tc|
           result = tools.call(tc.name, tc.arguments)
-          calls << { "name" => tc.name, "arguments" => tc.arguments, "result" => result }
+          call = { "name" => tc.name, "arguments" => tc.arguments, "result" => result }
+          # Bloqueada por falta de autorización: la pantalla no la muestra como hecha.
+          call["blocked"] = true if result == Tools::CONSENT_MISSING
+          calls << call
           messages << { role: "tool", tool_call_id: tc.id, content: result }
         end
       end
@@ -293,8 +296,9 @@ module AiAgent
             datos (nombre, correo, empresa, cargo), de agendar o de registrar recomendaciones, pídele la
             autorización una sola vez con este aviso, sin cambiar su sentido:
             «#{@config.privacy_notice}»
-            Registra su respuesta con registrar_autorizacion_datos. Mientras no autorice, puedes resolver sus dudas
-            generales sobre el negocio.
+            Cuando responda al aviso, lo primero es registrar su respuesta con registrar_autorizacion_datos (un «sí»,
+            «ok» o «dale» es aceptar), antes de guardar datos o seguir. Mientras no autorice, puedes resolver sus
+            dudas generales sobre el negocio.
           TEXT
         end
       <<~TEXT.strip

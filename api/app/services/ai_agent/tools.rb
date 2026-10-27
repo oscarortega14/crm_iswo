@@ -200,12 +200,14 @@ module AiAgent
       consent_required? && !@consent_given && @contact.data_consent_at.nil?
     end
 
+    CONSENT_MISSING = "Falta la autorización de datos del cliente: NO se guardó nada. Si en su último mensaje ya " \
+                      "aceptó el aviso (aunque solo diga «sí» u «ok»), usa ahora registrar_autorizacion_datos con " \
+                      "acepta=true y vuelve a intentarlo. Si aún no se lo has pedido, pídeselo con el aviso de " \
+                      "tratamiento de datos. No digas que guardaste sus datos ni que autorizó si no se registró."
+
     # @return [String] resultado para el modelo (texto corto)
     def call(name, args)
-      if NEEDS_CONSENT.include?(name) && consent_missing?
-        return "Falta la autorización de datos del cliente. Pídesela con el aviso de tratamiento de datos y, " \
-               "si acepta, usa registrar_autorizacion_datos; si no acepta, no guardes sus datos."
-      end
+      return CONSENT_MISSING if NEEDS_CONSENT.include?(name) && consent_missing?
 
       case name
       when "calificar_lead"         then qualify(args)

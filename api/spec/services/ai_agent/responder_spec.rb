@@ -374,8 +374,8 @@ RSpec.describe AiAgent::Responder do
       )
       result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "Soy Oscar" } ],
                                        client: blocked)
-      expect(result.tool_calls.first["result"]).to include("Falta la autorización")
-      expect(blocked.requests.first[:messages].first[:content]).to include("aún no ha autorizado")
+      expect(result.tool_calls.first).to include("blocked" => true, "result" => a_string_including("Falta la autorización"))
+      expect(blocked.requests.first[:messages].first[:content]).to include("aún no ha autorizado", "un «sí»")
 
       allowed = FakeOpenaiClient.new(
         { tool_calls: [ { name: "guardar_datos_contacto", arguments: { correo: "oscar@prueba.com" } } ] },
@@ -384,7 +384,23 @@ RSpec.describe AiAgent::Responder do
       result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "Soy Oscar" } ],
                                        consent: true, client: allowed)
       expect(result.tool_calls.first["result"]).to include("Datos guardados (prueba)")
+      expect(result.tool_calls.first).not_to have_key("blocked")
       expect(allowed.requests.first[:messages].first[:content]).to include("ya autorizó")
+    end
+
+    it "si el «sí» llega y el modelo intenta guardar primero, el bloqueo lo lleva a registrar la autorización" do
+      contact.update!(first_name: "Contacto")
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "guardar_datos_contacto", arguments: { nombre: "Oscar" } } ] },
+        { tool_calls: [ { name: "registrar_autorizacion_datos", arguments: { acepta: true } },
+                        { name: "guardar_datos_contacto", arguments: { nombre: "Oscar" } } ] },
+        { content: "¡Gracias, Oscar!" }
+      )
+      run = described_class.call(message: inbound("si"), client: client).run
+
+      expect(client.requests.second[:messages].last[:content]).to include("usa ahora registrar_autorizacion_datos")
+      expect(run.tool_calls.map { |c| c["blocked"] }).to eq([ true, nil, nil ])
+      expect(contact.reload).to have_attributes(first_name: "Oscar", data_consent_source: "ai_agent")
     end
 
     it "al fusionar contactos se conserva la autorización más antigua" do
