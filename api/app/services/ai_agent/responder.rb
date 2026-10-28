@@ -72,11 +72,14 @@ module AiAgent
 
       opportunity = contact.opportunities.kept.where.not(status: %w[won lost merged])
                            .order(last_activity_at: :desc).first
-      tools = Tools.new(contact: contact, opportunity: opportunity, scheduler: scheduler, trigger_message: message)
+      chat = history(contact)
+      tools = Tools.new(contact: contact, opportunity: opportunity, scheduler: scheduler, trigger_message: message,
+                        notice_shown: notice_shown?(chat))
       return reply_to_media(message, contact, opportunity, tools) if text_of(message).blank?
 
-      messages = [ system_message(contact, opportunity) ] + history(contact)
+      messages = [ system_message(contact, opportunity) ] + chat
       reply, calls, usage = converse(messages, tools)
+      reply = with_privacy_notice(reply, tools)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       return finish(contact, message, "skipped", calls, usage, error: "respuesta vacía") if reply.blank?
@@ -96,11 +99,13 @@ module AiAgent
 
     def preview(conversation, consent: false)
       contact = @tenant.contacts.new(first_name: "Cliente de prueba", data_consent_at: (Time.current if consent))
-      tools = Tools.new(contact: contact, opportunity: nil, dry_run: true, scheduler: scheduler)
       history = Array(conversation).last(HISTORY_MESSAGES).map do |m|
         { role: m["role"] == "assistant" ? "assistant" : "user", content: m["content"].to_s.truncate(2000) }
       end
+      tools = Tools.new(contact: contact, opportunity: nil, dry_run: true, scheduler: scheduler,
+                        notice_shown: notice_shown?(history))
       reply, calls, = converse([ system_message(contact, nil) ] + history, tools)
+      reply = with_privacy_notice(reply, tools)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       Result.new(status: tools.handoff ? "handoff" : "replied", reply: reply, tool_calls: calls)
     end
@@ -211,7 +216,7 @@ module AiAgent
           result = tools.call(tc.name, tc.arguments)
           call = { "name" => tc.name, "arguments" => tc.arguments, "result" => result }
           # Bloqueada por falta de autorización: la pantalla no la muestra como hecha.
-          call["blocked"] = true if result == Tools::CONSENT_MISSING
+          call["blocked"] = true if tools.last_blocked
           calls << call
           messages << { role: "tool", tool_call_id: tc.id, content: result }
         end
@@ -284,6 +289,8 @@ module AiAgent
     end
 
     # Ley 1581: autorización antes de guardar datos y minimización (RFC-001 v2 §13 y §16).
+    # El aviso lo agrega el sistema textual (#with_privacy_notice) y la
+    # autorización solo se registra como respuesta a él (Tools#record_consent).
     def privacy_instructions(contact)
       consent =
         if !@config.consent_required?
@@ -292,13 +299,12 @@ module AiAgent
           "El cliente ya autorizó el tratamiento de sus datos personales: no vuelvas a pedírselo."
         else
           <<~TEXT.strip
-            El cliente aún no ha autorizado el tratamiento de sus datos personales. Antes de pedirle o guardar sus
-            datos (nombre, correo, empresa, cargo), de agendar o de registrar recomendaciones, pídele la
-            autorización una sola vez con este aviso, sin cambiar su sentido:
-            «#{@config.privacy_notice}»
-            Cuando responda al aviso, lo primero es registrar su respuesta con registrar_autorizacion_datos (un «sí»,
-            «ok» o «dale» es aceptar), antes de guardar datos o seguir. Mientras no autorice, puedes resolver sus
-            dudas generales sobre el negocio.
+            El cliente aún no ha autorizado el tratamiento de sus datos personales. Sin esa autorización no se
+            guardan sus datos (nombre, correo, empresa, cargo), no se agenda ni se registran recomendaciones.
+            No escribas tú el aviso de autorización: cuando intentes una de esas acciones, el sistema se lo
+            mostrará al cliente. Cuando el cliente responda a ese aviso, registra su respuesta con
+            registrar_autorizacion_datos (un «sí», «ok» o «dale» es aceptar); nunca la registres si no ha visto
+            el aviso. Mientras no autorice, puedes resolver sus dudas generales sobre el negocio.
           TEXT
         end
       <<~TEXT.strip
@@ -356,6 +362,22 @@ module AiAgent
 
     def spanish_datetime(time)
       "#{DAYS[time.wday]} #{time.day} de #{MONTHS[time.month - 1]} de #{time.year}, #{time.strftime('%H:%M')}"
+    end
+
+    # El último mensaje del asistente incluye el aviso de autorización textual.
+    def notice_shown?(chat)
+      last = chat.reverse.find { |m| m[:role] == "assistant" }
+      last.present? && last[:content].include?(@config.privacy_notice)
+    end
+
+    # Se bloqueó una acción por falta de autorización: el aviso va textual al
+    # final (no lo redacta el modelo), salvo que el cliente ya lo haya aceptado.
+    def with_privacy_notice(reply, tools)
+      notice = @config.privacy_notice
+      return reply unless tools.consent_blocked && tools.consent_missing?
+      return reply if reply.to_s.include?(notice)
+
+      [ reply.presence, notice ].compact.join("\n\n")
     end
 
     def history(contact)

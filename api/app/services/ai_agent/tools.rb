@@ -175,16 +175,24 @@ module AiAgent
       }
     ].freeze
 
-    attr_reader :handoff, :opt_out
+    # consent_blocked: alguna acción se bloqueó por falta de autorización; el
+    # Responder agrega entonces el aviso textual a la respuesta.
+    # last_blocked: la última llamada fue una de esas.
+    attr_reader :handoff, :opt_out, :consent_blocked, :last_blocked
 
-    def initialize(contact:, opportunity:, dry_run: false, scheduler: nil, trigger_message: nil)
+    # notice_shown: el último mensaje del asistente al cliente incluye el aviso
+    # de autorización; solo entonces se puede registrar que aceptó.
+    def initialize(contact:, opportunity:, dry_run: false, scheduler: nil, trigger_message: nil, notice_shown: false)
       @contact     = contact
       @opportunity = opportunity
       @dry_run     = dry_run
       @scheduler   = scheduler
       @trigger_message = trigger_message
+      @notice_shown = notice_shown
       @handoff     = false
       @opt_out     = false
+      @consent_blocked = false
+      @last_blocked = false
     end
 
     def definitions
@@ -200,14 +208,22 @@ module AiAgent
       consent_required? && !@consent_given && @contact.data_consent_at.nil?
     end
 
-    CONSENT_MISSING = "Falta la autorización de datos del cliente: NO se guardó nada. Si en su último mensaje ya " \
-                      "aceptó el aviso (aunque solo diga «sí» u «ok»), usa ahora registrar_autorizacion_datos con " \
-                      "acepta=true y vuelve a intentarlo. Si aún no se lo has pedido, pídeselo con el aviso de " \
-                      "tratamiento de datos. No digas que guardaste sus datos ni que autorizó si no se registró."
+    # El cliente aún no ha visto el aviso: lo agrega el sistema, no el modelo.
+    CONSENT_NOTICE_PENDING = "Falta la autorización de datos del cliente: NO se guardó nada. El sistema le mostrará " \
+                             "el aviso de autorización al final de tu respuesta: no lo escribas tú, no digas que " \
+                             "guardaste sus datos ni que autorizó. Responde breve a lo que dijo."
+    # Ya vio el aviso: si su último mensaje lo acepta, falta registrarlo.
+    CONSENT_NOT_RECORDED = "Falta la autorización de datos del cliente: NO se guardó nada. Si en su último mensaje " \
+                           "aceptó el aviso (aunque solo diga «sí» u «ok»), usa ahora registrar_autorizacion_datos " \
+                           "con acepta=true y vuelve a intentarlo. Si no lo aceptó, no guardes sus datos ni digas " \
+                           "que autorizó."
 
     # @return [String] resultado para el modelo (texto corto)
     def call(name, args)
-      return CONSENT_MISSING if NEEDS_CONSENT.include?(name) && consent_missing?
+      @last_blocked = false
+      if NEEDS_CONSENT.include?(name) && consent_missing?
+        return block_for_consent(@notice_shown ? CONSENT_NOT_RECORDED : CONSENT_NOTICE_PENDING)
+      end
 
       case name
       when "calificar_lead"         then qualify(args)
@@ -312,6 +328,9 @@ module AiAgent
         return "No autorizó: respeta su decisión. Sigue resolviendo sus dudas, pero no guardes sus datos ni " \
                "agendes; si quiere avanzar, ofrécele hablar con un asesor."
       end
+      # Solo vale como respuesta al aviso: el modelo no puede darla por hecha.
+      return block_for_consent(CONSENT_NOTICE_PENDING) unless @notice_shown || @contact.data_consent_at
+
       @consent_given = true
       return "Autorización registrada (prueba)" if @dry_run
       return "Ya tenía la autorización registrada." if @contact.data_consent_at
@@ -324,6 +343,12 @@ module AiAgent
                     notice: @contact.tenant.ai_agent_config.privacy_notice }.compact
       )
       "Autorización registrada. Agradécele y continúa."
+    end
+
+    def block_for_consent(message)
+      @consent_blocked = true
+      @last_blocked = true
+      message
     end
 
     # ---- Recomendaciones (referidos) --------------------------------------------

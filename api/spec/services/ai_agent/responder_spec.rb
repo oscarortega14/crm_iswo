@@ -35,6 +35,11 @@ RSpec.describe AiAgent::Responder do
                                    business_info: "ISWO asesora certificaciones ISO 9001. Diagnóstico gratis.")
   end
 
+  def notice_sent(text = tenant.ai_agent_config.privacy_notice)
+    create(:whatsapp_message, tenant: tenant, contact: contact, direction: "out", automated: true,
+                              body: "Gracias. #{text}", created_at: 1.minute.ago)
+  end
+
   def inbound(text)
     create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: text,
                                         from_number: "+593991112233", to_number: "+5731999999999")
@@ -319,10 +324,11 @@ RSpec.describe AiAgent::Responder do
         ] },
         { content: "Antes de guardar tus datos, ¿nos autorizas?" }
       )
-      described_class.call(message: inbound("Soy María de Textiles SA"), client: client)
+      result = described_class.call(message: inbound("Soy María de Textiles SA"), client: client)
 
       system = client.requests.first[:messages].first[:content]
-      expect(system).to include("aún no ha autorizado", "política de tratamiento de datos", "documentos de identidad")
+      expect(system).to include("aún no ha autorizado", "No escribas tú el aviso", "documentos de identidad")
+      expect(result.reply).to eq("Antes de guardar tus datos, ¿nos autorizas?\n\n#{tenant.ai_agent_config.privacy_notice}")
       expect(client.requests.first[:tools].map { |t| t.dig(:function, :name) }).to include("registrar_autorizacion_datos")
       expect(client.requests.last[:messages].select { |m| m[:role] == "tool" }.map { |m| m[:content] })
         .to all(include("Falta la autorización"))
@@ -332,6 +338,7 @@ RSpec.describe AiAgent::Responder do
 
     it "al aceptar queda la fecha en el contacto y la evidencia (aviso y mensaje) en auditoría" do
       tenant.ai_agent_config.update!(privacy_notice: "Autorizas a ISWO a tratar tus datos (iswo.com.co/datos)?")
+      notice_sent
       msg = inbound("Sí, autorizo")
       client = FakeOpenaiClient.new(
         { tool_calls: [
@@ -389,7 +396,7 @@ RSpec.describe AiAgent::Responder do
     end
 
     it "si el «sí» llega y el modelo intenta guardar primero, el bloqueo lo lleva a registrar la autorización" do
-      contact.update!(first_name: "Contacto")
+      notice_sent
       client = FakeOpenaiClient.new(
         { tool_calls: [ { name: "guardar_datos_contacto", arguments: { nombre: "Oscar" } } ] },
         { tool_calls: [ { name: "registrar_autorizacion_datos", arguments: { acepta: true } },
@@ -401,6 +408,37 @@ RSpec.describe AiAgent::Responder do
       expect(client.requests.second[:messages].last[:content]).to include("usa ahora registrar_autorizacion_datos")
       expect(run.tool_calls.map { |c| c["blocked"] }).to eq([ true, nil, nil ])
       expect(contact.reload).to have_attributes(first_name: "Oscar", data_consent_source: "ai_agent")
+    end
+
+    it "no registra la autorización si el cliente no ha visto el aviso, y se lo muestra" do
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "registrar_autorizacion_datos", arguments: { acepta: true } },
+                        { name: "guardar_datos_contacto", arguments: { nombre: "Oscar" } } ] },
+        { content: "Gracias, Oscar. ¿Qué normas ISO te interesan?" }
+      )
+      result = described_class.call(message: inbound("Soy Oscar, mi correo es oscar@prueba.com"), client: client)
+
+      expect(result.run.tool_calls.map { |c| c["blocked"] }).to eq([ true, true ])
+      expect(contact.reload).to have_attributes(data_consent_at: nil, first_name: "Contacto")
+      expect(result.reply).to end_with(tenant.ai_agent_config.privacy_notice)
+
+      # Igual en la prueba: sin el aviso en el último mensaje del asistente no vale.
+      preview = FakeOpenaiClient.new({ tool_calls: [ { name: "registrar_autorizacion_datos", arguments: { acepta: true } } ] },
+                                     { content: "Gracias" })
+      result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "Soy Oscar" } ],
+                                       client: preview)
+      expect(result.tool_calls.first["blocked"]).to be(true)
+      expect(result.reply).to end_with(tenant.ai_agent_config.privacy_notice)
+
+      notice = tenant.ai_agent_config.privacy_notice
+      preview = FakeOpenaiClient.new({ tool_calls: [ { name: "registrar_autorizacion_datos", arguments: { acepta: true } } ] },
+                                     { content: "¡Gracias!" })
+      result = described_class.preview(tenant: tenant, client: preview, messages: [
+        { "role" => "user", "content" => "Soy Oscar" }, { "role" => "assistant", "content" => "Hola. #{notice}" },
+        { "role" => "user", "content" => "si" }
+      ])
+      expect(result.tool_calls.first).not_to have_key("blocked")
+      expect(result.reply).to eq("¡Gracias!")
     end
 
     it "al fusionar contactos se conserva la autorización más antigua" do
