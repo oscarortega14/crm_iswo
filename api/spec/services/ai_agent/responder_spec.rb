@@ -135,6 +135,22 @@ RSpec.describe AiAgent::Responder do
     expect(AiAgentRun.count).to eq(0)
   end
 
+  it "en piloto solo responde a los números de la lista, sin registrar a los demás" do
+    tenant.ai_agent_config.update!(pilot_numbers: "300 111 2222\n+593 99 111 2233")
+    expect(tenant.ai_agent_config.pilot_numbers).to eq([ "+573001112222", "+593991112233" ])
+
+    client = FakeOpenaiClient.new({ content: "¡Hola!" })
+    expect(described_class.call(message: inbound("Hola"), client: client).status).to eq("replied")
+
+    tenant.ai_agent_config.update!(pilot_numbers: [ "3001112222" ])
+    expect(described_class.call(message: inbound("¿están?"), client: FakeOpenaiClient.new).status).to eq("skipped")
+    expect(AiAgentRun.count).to eq(1)
+
+    expect { tenant.ai_agent_config.update!(pilot_numbers: "123") }.to raise_error(ArgumentError, /no es válido/)
+    tenant.ai_agent_config.update!(pilot_numbers: [])
+    expect(tenant.ai_agent_config.pilot?).to be(false)
+  end
+
   it "una persona que escribe desde el CRM pausa el asistente en ese chat" do
     create(:whatsapp_message, tenant: tenant, contact: contact, direction: "out", body: "Hola María, soy Paula")
     expect(contact.reload.whatsapp_automation_paused?).to be(true)

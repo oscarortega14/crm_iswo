@@ -27,6 +27,19 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
                                     "model" => "gpt-4.1-mini", "openai_configured" => true)
   end
 
+  it "admin guarda los números del piloto (normalizados) y los puede vaciar" do
+    patch "/api/v1/ai_agent", headers: auth_headers(admin),
+          params: { ai_agent: { pilot_numbers: [ "300 111 2222", "+573001112222", "+593991112233" ] } }.to_json
+    expect(response).to have_http_status(:ok)
+    expect(json.dig("data", "pilot_numbers")).to eq([ "+573001112222", "+593991112233" ])
+
+    patch "/api/v1/ai_agent", headers: auth_headers(admin), params: { ai_agent: { pilot_numbers: [ "abc" ] } }.to_json
+    expect(response).to have_http_status(:unprocessable_content)
+
+    patch "/api/v1/ai_agent", headers: auth_headers(admin), params: { ai_agent: { pilot_numbers: [] } }.to_json
+    expect(json.dig("data", "pilot_numbers")).to eq([])
+  end
+
   it "manager consulta pero no cambia; consultor no accede" do
     get "/api/v1/ai_agent", headers: auth_headers(manager)
     expect(response).to have_http_status(:ok)

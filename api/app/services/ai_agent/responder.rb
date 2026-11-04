@@ -45,7 +45,7 @@ module AiAgent
     # Omisiones esperables (asistente apagado, chat en pausa…) no se registran:
     # solo las que sirven para diagnosticar.
     QUIET_SKIPS = [ "asistente inactivo", "chat en pausa (lo atiende un asesor)", "hay un mensaje más reciente",
-                    "sin contacto" ].freeze
+                    "sin contacto", "fuera del piloto" ].freeze
     DAYS   = %w[domingo lunes martes miércoles jueves viernes sábado].freeze
     MONTHS = %w[enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre].freeze
 
@@ -116,6 +116,7 @@ module AiAgent
 
     def skip_reason(message, contact)
       return "asistente inactivo" unless @config.active?
+      return "fuera del piloto" unless @config.pilot_allows?(message.from_number)
       return "sin contacto" if contact.nil? || contact.discarded?
       return "chat en pausa (lo atiende un asesor)" if contact.whatsapp_automation_paused?
       return "el contacto no autorizó WhatsApp" if contact.whatsapp_opted_out?

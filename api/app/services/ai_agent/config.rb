@@ -18,6 +18,8 @@ module AiAgent
   #   privacy_notice   — aviso de autorización de datos (Ley 1581) que el
   #                      asistente pide antes de guardar datos del cliente
   #   consent_required — pedir esa autorización (por defecto sí)
+  #   pilot_numbers    — piloto: si hay números (E.164), solo les responde a
+  #                      ellos; vacío = responde a todos
   #
   # Agenda (fase 2, AiAgent::Scheduler) en settings["ai_agent"]["calendar"]:
   #   calendar_id, duration_minutes, work_days (0=domingo…6), start_time,
@@ -64,6 +66,7 @@ module AiAgent
       "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true
     }.freeze
     CLIENT_OFFSET_OPTIONS = [ 48, 24, 4, 2, 1 ].freeze
+    MAX_PILOT_NUMBERS = 20
     TIME_FORMAT = /\A([01]\d|2[0-3]):[0-5]\d\z/
 
     attr_reader :tenant
@@ -98,6 +101,14 @@ module AiAgent
     # Sin definir: sí se pide la autorización (Ley 1581).
     def consent_required? = raw["consent_required"].nil? || ActiveModel::Type::Boolean.new.cast(raw["consent_required"]) == true
 
+    def pilot_numbers = Array(raw["pilot_numbers"])
+    def pilot? = pilot_numbers.any?
+
+    # En piloto solo responde a los números de la lista.
+    def pilot_allows?(number)
+      !pilot? || pilot_numbers.include?(WhatsappPhone.normalize_to_e164(number))
+    end
+
     def calendar
       CALENDAR_DEFAULTS.merge((raw["calendar"] || {}).compact)
     end
@@ -128,6 +139,7 @@ module AiAgent
       end
       next_config["calendar"] = normalize_calendar(attrs["calendar"]) if attrs.key?("calendar")
       next_config["reminders"] = normalize_reminders(attrs["reminders"]) if attrs.key?("reminders")
+      next_config["pilot_numbers"] = normalize_pilot_numbers(attrs["pilot_numbers"]) if attrs.key?("pilot_numbers")
       next_config["enabled"] = ActiveModel::Type::Boolean.new.cast(attrs["enabled"]) == true if attrs.key?("enabled")
       if attrs.key?("consent_required")
         next_config["consent_required"] = ActiveModel::Type::Boolean.new.cast(attrs["consent_required"]) == true
@@ -189,6 +201,21 @@ module AiAgent
       cal
     end
 
+    # Acepta lista o texto separado por comas/saltos de línea; celulares de
+    # Colombia sin indicativo (300 123 4567) quedan como +57.
+    def normalize_pilot_numbers(input)
+      raw_numbers = Array(input).flat_map { |value| value.to_s.split(/[,;\n]/) }
+      numbers = raw_numbers.map(&:strip).compact_blank.map do |number|
+        e164 = WhatsappPhone.normalize_to_e164(number)
+        raise ArgumentError, "El número «#{number}» no es válido." unless Phonelib.valid?(e164)
+
+        e164
+      end.uniq
+      raise ArgumentError, "Máximo #{MAX_PILOT_NUMBERS} números en el piloto." if numbers.size > MAX_PILOT_NUMBERS
+
+      numbers
+    end
+
     def normalize_reminders(input)
       input = (input || {}).to_h.stringify_keys.slice(*REMINDER_DEFAULTS.keys)
       rem = reminders.merge(input)
@@ -212,7 +239,7 @@ module AiAgent
         "business_info" => business_info, "faq" => faq, "tone" => tone, "sales_process" => sales_process,
         "qualification" => qualification,
         "handoff_rules" => handoff_rules, "privacy_notice" => privacy_notice,
-        "consent_required" => consent_required?, "openai_configured" => OpenaiClient.configured?,
+        "consent_required" => consent_required?, "pilot_numbers" => pilot_numbers, "openai_configured" => OpenaiClient.configured?,
         "model" => OpenaiClient.model_name, "defaults" => DEFAULTS,
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,
