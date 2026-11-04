@@ -62,6 +62,12 @@ class WhatsappConversationSerializer < ApplicationSerializer
     m.contact&.whatsapp_automation_paused? || false
   end
 
+  # Piloto activo y este número no está en la lista: el asistente no le responde.
+  attribute :assistant_excluded do |m, params|
+    config = params&.dig(:assistant_config)
+    config.present? && config.pilot? && !config.pilot_allows?(m.contact&.phone_e164_safe)
+  end
+
   attribute :bucket do |m, params|
     user = params&.dig(:current_user)
     owner_id = m.opportunity&.owner_user_id || m.contact&.owner_user_id

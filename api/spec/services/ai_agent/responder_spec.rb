@@ -330,6 +330,79 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  describe "promesas de que un asesor se encargará" do
+    it "si dice que pasó la solicitud a un asesor sin hacerlo, la pasa y avisa" do
+      client = FakeOpenaiClient.new({ content: "He pasado tu solicitud para la demo a un asesor. Pronto te confirmarán. ¿Quieres material?" })
+      result = described_class.call(message: inbound("Quiero una demo el viernes"), client: client)
+
+      expect(result.status).to eq("handoff")
+      expect(result.reply).to eq("He pasado tu solicitud para la demo a un asesor. Pronto te confirmarán.")
+      expect(contact.reload.whatsapp_automation_paused?).to be(true)
+      expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
+      expect(result.tool_calls.last).to include("name" => "pasar_a_asesor", "automatic" => true)
+    end
+
+    it "también si promete que un asesor enviará información" do
+      client = FakeOpenaiClient.new({ content: "Un asesor te enviará la información por este chat." })
+      expect(described_class.call(message: inbound("Sí"), client: client).status).to eq("handoff")
+    end
+
+    it "no pasa el chat si solo lo ofrece o lo pregunta" do
+      [ "¿Quieres que un asesor te llame?", "Si quieres, un asesor te llamará.", "Nuestro equipo implementa ISO 9001." ].each do |text|
+        client = FakeOpenaiClient.new({ content: text })
+        expect(described_class.call(message: inbound("Hola"), client: client).status).to eq("replied")
+      end
+      expect(contact.reload.whatsapp_automation_paused?).to be(false)
+    end
+
+    it "no lo pasa si ya tiene una cita y habla de la reunión" do
+      create(:appointment, tenant: tenant, contact: contact, starts_at: 2.days.from_now, ends_at: 2.days.from_now + 30.minutes)
+      client = FakeOpenaiClient.new({ content: "Un asesor te atenderá en la reunión." })
+      expect(described_class.call(message: inbound("¿Quién me atiende?"), client: client).status).to eq("replied")
+    end
+
+    it "no agrega un segundo aviso si el modelo sí lo pasó" do
+      client = FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Demo" } } ] },
+                                    { content: "Un asesor te confirmará el horario." })
+      described_class.call(message: inbound("Quiero una demo"), client: client)
+      expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
+    end
+  end
+
+  describe "fechas que no coinciden" do
+    around { |example| travel_to(Time.zone.local(2026, 11, 4, 15, 0)) { example.run } }
+
+    def prompt_for(text)
+      client = FakeOpenaiClient.new({ content: "Claro" })
+      described_class.call(message: inbound(text), client: client)
+      client.requests.first[:messages].first[:content]
+    end
+
+    it "avisa al modelo si el día de la semana no coincide con la fecha" do
+      expect(prompt_for("viernes 6 de diciembre 3 pm")).to include("el 6 de diciembre de 2026 es domingo")
+    end
+
+    it "reconoce sin tildes, en mayúsculas y sin el mes" do
+      expect(prompt_for("SABADO 6 de noviembre")).to include("el 6 de noviembre de 2026 es viernes")
+      expect(prompt_for("miércoles 6")).to include("el 6 de noviembre de 2026 es viernes")
+    end
+
+    it "avisa si la fecha no existe" do
+      expect(prompt_for("lunes 31 de noviembre")).to include("esa fecha no existe")
+    end
+
+    it "no avisa si la fecha es correcta o ya pasó en este año" do
+      expect(prompt_for("viernes 6 de noviembre")).not_to include("Atención con la fecha")
+      expect(prompt_for("martes 5 de enero")).not_to include("Atención con la fecha")
+    end
+
+    it "no confunde una hora con una fecha" do
+      [ "viernes 3 pm", "jueves 3 p. m.", "lunes 10:30", "martes 4 de la tarde" ].each do |text|
+        expect(prompt_for(text)).not_to include("Atención con la fecha")
+      end
+    end
+  end
+
   describe "revisión de la respuesta" do
     it "deja una sola pregunta por mensaje" do
       client = FakeOpenaiClient.new({ content: "Perfecto, Vic. ¿Qué dificultades tienen? ¿Buscan automatizar? 😊\nTe ayudo con eso." })

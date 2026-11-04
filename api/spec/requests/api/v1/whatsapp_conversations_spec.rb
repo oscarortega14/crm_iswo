@@ -22,6 +22,21 @@ RSpec.describe "Api::V1::WhatsappConversations (inbox)", type: :request do
   end
 
   describe "GET /api/v1/whatsapp_conversations" do
+    it "marca los chats que quedan fuera de los números del piloto" do
+      inside  = create(:contact, tenant: tenant, phone_e164: "+573001112222")
+      outside = create(:contact, tenant: tenant, phone_e164: "+573003334444")
+      [ inside, outside ].each { |c| create(:whatsapp_message, tenant: tenant, contact: c, direction: "in", body: "Hola") }
+      excluded = lambda do
+        get "/api/v1/whatsapp_conversations", headers: auth_headers(admin)
+        JSON.parse(response.body)["data"].to_h { |d| [ d["attributes"]["contact_id"], d["attributes"]["assistant_excluded"] ] }
+      end
+
+      expect(excluded.call).to eq(inside.id.to_s => false, outside.id.to_s => false)
+
+      tenant.ai_agent_config.update!(pilot_numbers: [ "+573001112222" ])
+      expect(excluded.call).to eq(inside.id.to_s => false, outside.id.to_s => true)
+    end
+
     it "agrupa por contacto, trae el último mensaje y el conteo de no leídos" do
       own_contact = create(:contact, tenant: tenant, owner_user: consultant)
       create(:whatsapp_message, tenant: tenant, contact: own_contact, direction: "in",

@@ -9,6 +9,8 @@ module AiAgent
   # 2. Llama al modelo (AiAgent::OpenaiClient) con las herramientas del CRM
   #    (AiAgent::Tools); si pide herramientas, las ejecuta y vuelve a llamar
   #    (máx. MAX_ROUNDS).
+  #    Si promete que un asesor hará algo sin haberlo pasado, se pasa
+  #    (#honor_advisor_promise).
   #    La respuesta pasa por #shape_reply: aviso de autorización, una sola
   #    pregunta por mensaje y ninguna al pasar a un asesor o dar de baja.
   # 3. Envía la respuesta por WhatsApp como mensaje automático (texto libre:
@@ -43,6 +45,16 @@ module AiAgent
     MEDIA_IGNORED = %w[sticker].freeze
     ERROR_ALERT_EVERY = 1.hour
     SENTENCE_BREAK = /(?<=[.!?…])\s+/
+    # Frases en las que el asistente da por hecho que una persona se encargará.
+    ADVISOR = "(?:asesor(?:a|es)?|persona|alguien del equipo|equipo)"
+    ADVISOR_ACTION = "(?:confirmar|enviar|responder|contactar|escribir|llamar|atender|dar|compartir|mandar|comunicar)" \
+                     "(?:a|á|an|án)"
+    ADVISOR_PROMISE = [
+      /\b(?:he pasado|pase|pasare|voy a pasar|estoy pasando|te paso|paso tu|te pase|te pasare)\b.*\b#{ADVISOR}\b/i,
+      /\b#{ADVISOR}\b.*\b#{ADVISOR_ACTION}\b/i,
+      /\bpronto te #{ADVISOR_ACTION}\b/i
+    ].freeze
+    CONDITIONAL = /\A\W*si\b|\bsi (?:quieres|deseas|prefieres|gustas|te interesa|lo necesitas)\b/i
 
     class DeliveryError < StandardError; end
     # Omisiones esperables (asistente apagado, chat en pausa…) no se registran:
@@ -51,6 +63,11 @@ module AiAgent
                     "sin contacto", "fuera del piloto" ].freeze
     DAYS   = %w[domingo lunes martes miércoles jueves viernes sábado].freeze
     MONTHS = %w[enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre].freeze
+    MONTH_NAMES = MONTHS.map { |m| I18n.transliterate(m) }.freeze
+    DAY_NAMES   = DAYS.map { |d| I18n.transliterate(d) }.freeze
+    # «viernes 6 de diciembre» o «viernes 6», pero no una hora («viernes 3 pm»).
+    NOT_A_TIME = /(?!\s*(?::\d|[ap]\.?\s*m\b|h\b|hrs?\b|horas?\b|de la (?:manana|tarde|noche)|y media|y cuarto))/i
+    DAY_AND_DATE = /\b(#{DAY_NAMES.join('|')})\s+(?:el\s+)?(\d{1,2})\b#{NOT_A_TIME}(?:\s+de\s+(#{MONTH_NAMES.join('|')}))?\b/i
 
     Result = Struct.new(:status, :reply, :tool_calls, :run, keyword_init: true)
 
@@ -80,8 +97,9 @@ module AiAgent
                         notice_shown: notice_shown?(chat))
       return reply_to_media(message, contact, opportunity, tools) if text_of(message).blank?
 
-      messages = [ system_message(contact, opportunity) ] + chat
+      messages = [ system_message(contact, opportunity, chat) ] + chat
       reply, calls, usage = converse(messages, tools)
+      honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, chat)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
@@ -107,7 +125,8 @@ module AiAgent
       end
       tools = Tools.new(contact: contact, opportunity: nil, dry_run: true, scheduler: scheduler,
                         notice_shown: notice_shown?(history))
-      reply, calls, = converse([ system_message(contact, nil) ] + history, tools)
+      reply, calls, = converse([ system_message(contact, nil, history) ] + history, tools)
+      honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, history)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
@@ -233,7 +252,7 @@ module AiAgent
       [ response.content.to_s.strip, calls, usage ]
     end
 
-    def system_message(contact, opportunity)
+    def system_message(contact, opportunity, chat)
       now = Time.current.in_time_zone(@tenant.timezone.presence || "America/Bogota")
       known = {
         "Nombre" => contact.kind_company? ? contact.company_name : contact.first_name,
@@ -250,6 +269,8 @@ module AiAgent
         #{@config.tone}
         - Mensajes cortos (máximo 3 o 4 líneas). Una sola pregunta por mensaje, sobre un solo tema.
         - Revisa la conversación antes de preguntar: no repitas lo que ya preguntaste ni lo que el cliente ya dijo.
+        - No agradezcas una confirmación que el cliente no te ha dado.
+        - No ofrezcas enviar material o información que no puedes enviar tú en este chat.
         - Al empezar la conversación, preséntate como el asistente virtual de #{@tenant.name}. Si te preguntan si
           eres una persona o un bot, di con honestidad que eres un asistente virtual automatizado y ofrece pasarle
           con una persona del equipo.
@@ -285,8 +306,11 @@ module AiAgent
         # Cuándo pasar a un asesor
         #{@config.handoff_rules}
         #{scheduling_instructions}
+        Nunca digas que un asesor hará algo (confirmar, enviar, llamar, responder) sin usar antes pasar_a_asesor.
         Al pasar a un asesor, avísale al cliente que una persona del equipo le responderá pronto y despídete. No
         hagas preguntas ni ofrezcas más ayuda: después de eso ya no responderás en este chat.
+
+        #{date_warning(chat, now)}
 
         # Lo que ya sabemos del cliente
         #{known.any? ? known.map { |k, v| "- #{k}: #{v}" }.join("\n") : "- Aún no tenemos sus datos."}
@@ -295,6 +319,47 @@ module AiAgent
         #{upcoming_line(contact)}
       PROMPT
       { role: "system", content: content.squeeze("\n").strip }
+    end
+
+    # El último mensaje del cliente trae un día y una fecha que no coinciden o
+    # una fecha que no existe: el modelo se lo aclara antes de seguir.
+    def date_warning(chat, now)
+      text = chat.reverse.find { |m| m[:role] == "user" }&.dig(:content).to_s
+      problems = I18n.transliterate(text).scan(DAY_AND_DATE).filter_map { |parts| date_problem(*parts, now.to_date) }
+      return "" if problems.empty?
+
+      "# Atención con la fecha\n#{problems.join("\n")}\nPregúntale qué fecha quiere antes de agendar o de pasarla a un asesor."
+    end
+
+    def date_problem(day_name, day, month_name, today)
+      said = "#{day_name} #{day}#{" de #{month_name}" if month_name}".downcase
+      date = resolve_date(day.to_i, month_name, today)
+      return "El cliente escribió «#{said}», pero esa fecha no existe." unless date
+      return nil if DAY_NAMES[date.wday] == day_name.downcase
+
+      "El cliente escribió «#{said}», pero el #{date.day} de #{MONTHS[date.month - 1]} de #{date.year} es #{DAYS[date.wday]}."
+    end
+
+    # La próxima vez que llega ese día (y mes, si lo dijo), desde hoy.
+    def resolve_date(day, month_name, today)
+      if month_name
+        month = MONTH_NAMES.index(month_name.downcase) + 1
+        return nil unless Date.valid_date?(today.year, month, day) || Date.valid_date?(today.year + 1, month, day)
+
+        this_year = Date.new(today.year, month, day) if Date.valid_date?(today.year, month, day)
+        return this_year if this_year && this_year >= today
+
+        return Date.valid_date?(today.year + 1, month, day) ? Date.new(today.year + 1, month, day) : nil
+      end
+
+      (0..2).each do |offset|
+        first = today.beginning_of_month >> offset
+        next unless Date.valid_date?(first.year, first.month, day)
+
+        date = Date.new(first.year, first.month, day)
+        return date if date >= today
+      end
+      nil
     end
 
     # Ley 1581: autorización antes de guardar datos y minimización (RFC-001 v2 §13 y §16).
@@ -379,6 +444,32 @@ module AiAgent
     def notice_shown?(chat)
       last = chat.reverse.find { |m| m[:role] == "assistant" }
       last.present? && last[:content].include?(@config.privacy_notice)
+    end
+
+    # Si le dijo al cliente que un asesor se encargará y no lo pasó, lo pasa: el
+    # cliente no puede quedar esperando a alguien que nunca recibió el aviso.
+    def honor_advisor_promise(contact, reply, tools, calls)
+      return if tools.handoff || tools.opt_out
+
+      sentence = advisor_promise(contact, reply, calls)
+      return unless sentence
+
+      arguments = { "motivo" => "El asistente le dijo al cliente: #{sentence.truncate(120)}" }
+      result = tools.call("pasar_a_asesor", arguments)
+      calls << { "name" => "pasar_a_asesor", "arguments" => arguments, "result" => result, "automatic" => true }
+    end
+
+    def advisor_promise(contact, reply, calls)
+      # Con una cita, «un asesor te atenderá» es la reunión, no un paso pendiente.
+      return nil if calls.any? { |c| %w[agendar_cita reprogramar_cita].include?(c["name"]) && !c["blocked"] }
+      return nil if contact.persisted? && contact.appointments.upcoming.exists?
+
+      reply.to_s.split(/\n+/).flat_map { |line| line.split(SENTENCE_BREAK) }.find do |sentence|
+        plain = I18n.transliterate(sentence)
+        next false if sentence.match?(/¿|\?\s*\z/) || plain.match?(CONDITIONAL)
+
+        ADVISOR_PROMISE.any? { |pattern| plain.match?(pattern) }
+      end
     end
 
     # Última revisión de la respuesta del modelo, sin depender de que siga las
