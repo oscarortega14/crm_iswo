@@ -309,12 +309,13 @@ module AiAgent
         else
           <<~TEXT.strip
             El cliente aún no ha autorizado el tratamiento de sus datos personales. Sin esa autorización no se
-            guardan sus datos (nombre, correo, empresa, cargo), no se agenda ni se registran recomendaciones.
+            guardan sus datos (nombre, correo, empresa, cargo), no se califica, no se agenda ni se registran
+            recomendaciones.
             No escribas tú el aviso de autorización: el sistema se lo muestra al cliente al final de tu primera
             respuesta y cuando intentes una de esas acciones. Cuando el cliente responda a ese aviso, registra su
             respuesta con registrar_autorizacion_datos (un «sí», «ok» o «dale» es aceptar); nunca la registres si
             no ha visto el aviso. Mientras no autorice, no le pidas datos ni le hagas preguntas para calificarlo:
-            solo resuelve sus dudas generales sobre el negocio. Cuando autorice, guarda los datos que ya te dio.
+            solo resuelve sus dudas generales sobre el negocio. Cuando autorice, guarda los datos que ya te dio y califícalo con lo que ya sabes.
           TEXT
         end
       <<~TEXT.strip

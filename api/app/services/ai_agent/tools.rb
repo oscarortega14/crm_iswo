@@ -116,7 +116,7 @@ module AiAgent
         }
       }
     }.freeze
-    NEEDS_CONSENT = %w[guardar_datos_contacto registrar_referido agendar_cita reprogramar_cita].freeze
+    NEEDS_CONSENT = %w[calificar_lead guardar_datos_contacto registrar_referido agendar_cita reprogramar_cita].freeze
 
     # Herramientas que solo consultan: no cambian nada en el CRM ni en la agenda.
     READ_ONLY = %w[consultar_disponibilidad].freeze
@@ -343,7 +343,7 @@ module AiAgent
         metadata: { source: "ai_agent", channel: "whatsapp", trigger_message_id: @trigger_message&.id,
                     notice: @contact.tenant.ai_agent_config.privacy_notice }.compact
       )
-      "Autorización registrada. Agradécele, guarda los datos que ya te dio y continúa."
+      "Autorización registrada. Agradécele, guarda los datos que ya te dio, califícalo con lo que ya sabes y continúa."
     end
 
     def block_for_consent(message)

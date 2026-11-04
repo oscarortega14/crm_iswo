@@ -92,7 +92,8 @@ RSpec.describe AiAgent::Responder do
     tenant.ai_agent_config.update!(default_owner_id: seller.id)
     create(:lead_source, tenant: tenant, name: "WhatsApp", kind: "whatsapp")
     newcomer = create(:contact, tenant: tenant, first_name: "Contacto", last_name: "9911", phone_e164: "+593990009911",
-                                owner_user: nil, source_kind: "whatsapp", source_label: "inbound")
+                                owner_user: nil, source_kind: "whatsapp", source_label: "inbound",
+                                data_consent_at: 1.minute.ago, data_consent_source: "ai_agent")
     msg = create(:whatsapp_message, :inbound, tenant: tenant, contact: newcomer, body: "Necesito la ISO 9001 ya",
                                               from_number: "+593990009911", to_number: "+5731999999999")
     client = FakeOpenaiClient.new(
@@ -375,6 +376,26 @@ RSpec.describe AiAgent::Responder do
       client = FakeOpenaiClient.new({ content: "Hola, soy el asistente virtual de ISWO. ¿Cómo gestionan hoy su ISO 9001?" })
       result = described_class.call(message: inbound("Me interesa ISO 9001"), client: client)
       expect(result.reply).to eq("Hola, soy el asistente virtual de ISWO.\n\n#{tenant.ai_agent_config.privacy_notice}")
+    end
+
+    it "sin autorización no califica ni avisa de un lead caliente; con ella sí" do
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "calificar_lead", arguments: { temperatura: "hot", resumen: "Auditoría en diciembre" } } ] },
+        { content: "Gracias por escribirnos." }
+      )
+      result = described_class.call(message: inbound("Tengo auditoría en diciembre"), client: client)
+      expect(result.reply).to eq("Gracias por escribirnos.\n\n#{tenant.ai_agent_config.privacy_notice}")
+      expect(result.tool_calls.first).to include("blocked" => true)
+      expect(opportunity.reload.temperature).to eq("cold")
+      expect(opportunity.opportunity_logs.where(action: "classify")).to be_empty
+
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "registrar_autorizacion_datos", arguments: { acepta: true } },
+                        { name: "calificar_lead", arguments: { temperatura: "hot", resumen: "Auditoría en diciembre" } } ] },
+        { content: "Gracias por autorizar." }
+      )
+      described_class.call(message: inbound("Sí, autorizo"), client: client)
+      expect(opportunity.reload.temperature).to eq("hot")
     end
 
     it "no repite el aviso si ya lo vio y solo resuelve una duda" do

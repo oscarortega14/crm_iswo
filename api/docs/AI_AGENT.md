@@ -75,7 +75,7 @@ texto del **aviso** (incluye el enlace a la política de tratamiento de datos).
 - El sistema agrega el aviso textual a la primera respuesta y es la única pregunta de ese mensaje. Si la conversación
   pasa a un asesor o el cliente pide la baja, no se agrega.
 - Mientras el contacto no autorice, el asistente resuelve dudas generales y no hace preguntas para calificarlo. Las
-  herramientas `guardar_datos_contacto`, `registrar_referido`, `agendar_cita` y `reprogramar_cita` no se ejecutan y
+  herramientas `calificar_lead`, `guardar_datos_contacto`, `registrar_referido`, `agendar_cita` y `reprogramar_cita` no se ejecutan y
   vuelven a mostrar el aviso.
 - Con `registrar_autorizacion_datos` (acepta = true) queda `contacts.data_consent_at` y
   `data_consent_source = ai_agent`; la evidencia (texto del aviso y mensaje del cliente) queda en
