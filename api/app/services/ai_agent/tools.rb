@@ -308,7 +308,8 @@ module AiAgent
         title: "#{@contact.display_name} necesita un asesor",
         body: "El asistente IA pasó la conversación: #{args['motivo'].to_s.truncate(160)}"
       )
-      "Conversación pasada a un asesor. No vuelvas a responder en este chat."
+      "Conversación pasada a un asesor. Dile que una persona del equipo le responderá pronto y despídete, sin " \
+        "preguntas ni ofrecer más ayuda: no vuelvas a responder en este chat."
     end
 
     # La baja se registra después de enviar la despedida (AiAgent::Responder):
@@ -342,7 +343,7 @@ module AiAgent
         metadata: { source: "ai_agent", channel: "whatsapp", trigger_message_id: @trigger_message&.id,
                     notice: @contact.tenant.ai_agent_config.privacy_notice }.compact
       )
-      "Autorización registrada. Agradécele y continúa."
+      "Autorización registrada. Agradécele, guarda los datos que ya te dio y continúa."
     end
 
     def block_for_consent(message)

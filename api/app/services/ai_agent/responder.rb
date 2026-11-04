@@ -9,6 +9,8 @@ module AiAgent
   # 2. Llama al modelo (AiAgent::OpenaiClient) con las herramientas del CRM
   #    (AiAgent::Tools); si pide herramientas, las ejecuta y vuelve a llamar
   #    (máx. MAX_ROUNDS).
+  #    La respuesta pasa por #shape_reply: aviso de autorización, una sola
+  #    pregunta por mensaje y ninguna al pasar a un asesor o dar de baja.
   # 3. Envía la respuesta por WhatsApp como mensaje automático (texto libre:
   #    siempre contesta a un mensaje reciente del cliente, dentro de las 24 h).
   # 4. Registra todo en AiAgentRun (tokens = costo).
@@ -40,6 +42,7 @@ module AiAgent
     MEDIA_NOTICE = "aviso_multimedia" # se registra como herramienta en AiAgentRun
     MEDIA_IGNORED = %w[sticker].freeze
     ERROR_ALERT_EVERY = 1.hour
+    SENTENCE_BREAK = /(?<=[.!?…])\s+/
 
     class DeliveryError < StandardError; end
     # Omisiones esperables (asistente apagado, chat en pausa…) no se registran:
@@ -79,7 +82,7 @@ module AiAgent
 
       messages = [ system_message(contact, opportunity) ] + chat
       reply, calls, usage = converse(messages, tools)
-      reply = with_privacy_notice(reply, tools)
+      reply = shape_reply(reply, tools, chat)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       return finish(contact, message, "skipped", calls, usage, error: "respuesta vacía") if reply.blank?
@@ -105,8 +108,9 @@ module AiAgent
       tools = Tools.new(contact: contact, opportunity: nil, dry_run: true, scheduler: scheduler,
                         notice_shown: notice_shown?(history))
       reply, calls, = converse([ system_message(contact, nil) ] + history, tools)
-      reply = with_privacy_notice(reply, tools)
+      reply = shape_reply(reply, tools, history)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
+      reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       Result.new(status: tools.handoff ? "handoff" : "replied", reply: reply, tool_calls: calls)
     end
 
@@ -244,7 +248,8 @@ module AiAgent
 
         # Cómo escribir
         #{@config.tone}
-        - Mensajes cortos (máximo 3 o 4 líneas). Una sola pregunta a la vez.
+        - Mensajes cortos (máximo 3 o 4 líneas). Una sola pregunta por mensaje, sobre un solo tema.
+        - Revisa la conversación antes de preguntar: no repitas lo que ya preguntaste ni lo que el cliente ya dijo.
         - Al empezar la conversación, preséntate como el asistente virtual de #{@tenant.name}. Si te preguntan si
           eres una persona o un bot, di con honestidad que eres un asistente virtual automatizado y ofrece pasarle
           con una persona del equipo.
@@ -253,6 +258,8 @@ module AiAgent
         - Nunca inventes precios, fechas, servicios ni datos que no estén en la información del negocio.
           Si no lo sabes, dilo y ofrece que un asesor le confirme (herramienta pasar_a_asesor).
         - No prometas descuentos ni condiciones especiales.
+        - No prometas plazos ni fechas de implementación o entrega, ni afirmes que se podrá cumplir la fecha que
+          necesita el cliente. Puedes tomar nota de esa fecha y decirle que un asesor le confirmará si es posible.
         - Un «no» o «no me interesa» responde a tu pregunta: no es una baja. Solo si el cliente pide claramente no
           recibir más mensajes, usa no_contactar y despídete amablemente sin insistir.
 
@@ -278,7 +285,8 @@ module AiAgent
         # Cuándo pasar a un asesor
         #{@config.handoff_rules}
         #{scheduling_instructions}
-        Al pasar a un asesor, avísale al cliente que una persona del equipo le responderá pronto.
+        Al pasar a un asesor, avísale al cliente que una persona del equipo le responderá pronto y despídete. No
+        hagas preguntas ni ofrezcas más ayuda: después de eso ya no responderás en este chat.
 
         # Lo que ya sabemos del cliente
         #{known.any? ? known.map { |k, v| "- #{k}: #{v}" }.join("\n") : "- Aún no tenemos sus datos."}
@@ -302,10 +310,11 @@ module AiAgent
           <<~TEXT.strip
             El cliente aún no ha autorizado el tratamiento de sus datos personales. Sin esa autorización no se
             guardan sus datos (nombre, correo, empresa, cargo), no se agenda ni se registran recomendaciones.
-            No escribas tú el aviso de autorización: cuando intentes una de esas acciones, el sistema se lo
-            mostrará al cliente. Cuando el cliente responda a ese aviso, registra su respuesta con
-            registrar_autorizacion_datos (un «sí», «ok» o «dale» es aceptar); nunca la registres si no ha visto
-            el aviso. Mientras no autorice, puedes resolver sus dudas generales sobre el negocio.
+            No escribas tú el aviso de autorización: el sistema se lo muestra al cliente al final de tu primera
+            respuesta y cuando intentes una de esas acciones. Cuando el cliente responda a ese aviso, registra su
+            respuesta con registrar_autorizacion_datos (un «sí», «ok» o «dale» es aceptar); nunca la registres si
+            no ha visto el aviso. Mientras no autorice, no le pidas datos ni le hagas preguntas para calificarlo:
+            solo resuelve sus dudas generales sobre el negocio. Cuando autorice, guarda los datos que ya te dio.
           TEXT
         end
       <<~TEXT.strip
@@ -371,14 +380,48 @@ module AiAgent
       last.present? && last[:content].include?(@config.privacy_notice)
     end
 
-    # Se bloqueó una acción por falta de autorización: el aviso va textual al
-    # final (no lo redacta el modelo), salvo que el cliente ya lo haya aceptado.
-    def with_privacy_notice(reply, tools)
+    # Última revisión de la respuesta del modelo, sin depender de que siga las
+    # instrucciones:
+    # - Pasó a un asesor o dio de baja: sin preguntas, porque ya no responderá.
+    # - Falta la autorización y el cliente no ha visto el aviso, o una acción se
+    #   bloqueó: el aviso va textual al final (no lo redacta el modelo) y es la
+    #   única pregunta del mensaje, para no pedirle datos antes de que autorice.
+    # - En los demás casos, una sola pregunta por mensaje.
+    def shape_reply(reply, tools, chat)
       notice = @config.privacy_notice
-      return reply unless tools.consent_blocked && tools.consent_missing?
+      return limit_questions(reply, 0) if tools.handoff || tools.opt_out
       return reply if reply.to_s.include?(notice)
+      return limit_questions(reply, 1) unless privacy_notice_due?(tools, chat)
 
-      [ reply.presence, notice ].compact.join("\n\n")
+      [ limit_questions(reply, 0).presence, notice ].compact.join("\n\n")
+    end
+
+    def privacy_notice_due?(tools, chat)
+      return false unless tools.consent_missing?
+
+      tools.consent_blocked || chat.none? { |m| m[:role] == "assistant" && m[:content].include?(@config.privacy_notice) }
+    end
+
+    # Deja las primeras `max` frases con pregunta y quita las demás, junto con
+    # lo que no sea texto justo después de ellas (p. ej. un emoji suelto).
+    def limit_questions(reply, max)
+      seen = 0
+      lines = reply.to_s.split("\n", -1).map do |line|
+        removed = false
+        line.split(SENTENCE_BREAK).select do |sentence|
+          if sentence.match?(/¿|\?\s*\z/)
+            seen += 1
+            removed = seen > max
+            !removed
+          elsif removed && !sentence.match?(/[\p{L}\p{N}]/)
+            false
+          else
+            removed = false
+            true
+          end
+        end.join(" ")
+      end
+      lines.join("\n").gsub(/\n{3,}/, "\n\n").strip
     end
 
     def history(contact)

@@ -61,7 +61,7 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     allow(AiAgent::OpenaiClient).to receive(:new).and_return(fake)
 
     post "/api/v1/ai_agent/test", headers: auth_headers(admin),
-         params: { messages: [ { role: "user", content: "hola" } ] }.to_json
+         params: { messages: [ { role: "user", content: "hola" } ], consent: true }.to_json
     expect(response).to have_http_status(:ok)
     expect(json.dig("data", "reply")).to eq("¡Hola! ¿En qué te ayudo?")
     expect(WhatsappMessage.count).to eq(0)

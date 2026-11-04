@@ -329,8 +329,73 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  describe "revisión de la respuesta" do
+    it "deja una sola pregunta por mensaje" do
+      client = FakeOpenaiClient.new({ content: "Perfecto, Vic. ¿Qué dificultades tienen? ¿Buscan automatizar? 😊\nTe ayudo con eso." })
+      expect(described_class.call(message: inbound("Usamos Excel"), client: client).reply)
+        .to eq("Perfecto, Vic. ¿Qué dificultades tienen?\nTe ayudo con eso.")
+    end
+
+    it "no confunde con una pregunta un enlace con parámetros" do
+      text = "Mira https://iswo.com.co/demo?x=1 con calma. ¿Te sirve?"
+      expect(described_class.call(message: inbound("Hola"), client: FakeOpenaiClient.new({ content: text })).reply).to eq(text)
+    end
+
+    it "al pasar a un asesor no pregunta ni ofrece más ayuda" do
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Quiere una demo" } } ] },
+        { content: "Un asesor te confirmará ese horario. ¿Algo más en lo que te pueda ayudar?" }
+      )
+      result = described_class.call(message: inbound("El viernes a las 3 pm"), client: client)
+      expect(result.status).to eq("handoff")
+      expect(result.reply).to eq("Un asesor te confirmará ese horario.")
+    end
+
+    it "si al pasar a un asesor solo quedaba una pregunta, usa el mensaje de respaldo" do
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Lo pidió" } } ] },
+        { content: "¿Algo más?" }
+      )
+      expect(described_class.call(message: inbound("Un asesor"), client: client).reply)
+        .to eq(described_class::HANDOFF_FALLBACK)
+    end
+
+    it "al dar de baja no pregunta" do
+      client = FakeOpenaiClient.new({ tool_calls: [ { name: "no_contactar", arguments: {} } ] },
+                                    { content: "Entendido, no te escribimos más. ¿Algo más?" })
+      expect(described_class.call(message: inbound("Por favor no me vuelvan a escribir"), client: client).reply)
+        .to eq("Entendido, no te escribimos más.")
+    end
+  end
+
   describe "autorización de datos (Ley 1581)" do
     before { contact.update!(data_consent_at: nil, data_consent_source: nil) }
+
+    it "muestra el aviso en la primera respuesta, sin preguntas para calificar" do
+      client = FakeOpenaiClient.new({ content: "Hola, soy el asistente virtual de ISWO. ¿Cómo gestionan hoy su ISO 9001?" })
+      result = described_class.call(message: inbound("Me interesa ISO 9001"), client: client)
+      expect(result.reply).to eq("Hola, soy el asistente virtual de ISWO.\n\n#{tenant.ai_agent_config.privacy_notice}")
+    end
+
+    it "no repite el aviso si ya lo vio y solo resuelve una duda" do
+      notice_sent
+      client = FakeOpenaiClient.new({ content: "La demo no tiene costo. ¿Te cuento más?" })
+      expect(described_class.call(message: inbound("¿La demo tiene costo?"), client: client).reply)
+        .to eq("La demo no tiene costo. ¿Te cuento más?")
+    end
+
+    it "no agrega el aviso si el chat pasa a un asesor o el cliente pide la baja" do
+      client = FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Lo pidió" } } ] },
+                                    { content: "Una persona te responderá pronto." })
+      expect(described_class.call(message: inbound("Quiero un asesor"), client: client).reply)
+        .to eq("Una persona te responderá pronto.")
+    end
+
+    it "en la prueba también muestra el aviso en la primera respuesta" do
+      result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "Hola" } ],
+                                       client: FakeOpenaiClient.new({ content: "Hola. ¿Qué necesitas?" }))
+      expect(result.reply).to eq("Hola.\n\n#{tenant.ai_agent_config.privacy_notice}")
+    end
 
     it "sin autorización: pide el aviso y no guarda datos ni registra referidos hasta que acepte" do
       client = FakeOpenaiClient.new(
@@ -344,7 +409,8 @@ RSpec.describe AiAgent::Responder do
 
       system = client.requests.first[:messages].first[:content]
       expect(system).to include("aún no ha autorizado", "No escribas tú el aviso", "documentos de identidad")
-      expect(result.reply).to eq("Antes de guardar tus datos, ¿nos autorizas?\n\n#{tenant.ai_agent_config.privacy_notice}")
+      # El aviso es la única pregunta: la del modelo se quita.
+      expect(result.reply).to eq(tenant.ai_agent_config.privacy_notice)
       expect(client.requests.first[:tools].map { |t| t.dig(:function, :name) }).to include("registrar_autorizacion_datos")
       expect(client.requests.last[:messages].select { |m| m[:role] == "tool" }.map { |m| m[:content] })
         .to all(include("Falta la autorización"))
@@ -478,7 +544,7 @@ RSpec.describe AiAgent::Responder do
       { content: "¡Claro! ¿Para cuándo lo necesitas?" }
     )
     result = described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "info" } ],
-                                     client: client)
+                                     consent: true, client: client)
     expect(result.reply).to eq("¡Claro! ¿Para cuándo lo necesitas?")
     expect(result.tool_calls.first["result"]).to include("prueba")
     expect(WhatsappMessage.direction_out.count).to eq(0)
