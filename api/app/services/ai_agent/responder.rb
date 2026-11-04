@@ -54,6 +54,8 @@ module AiAgent
       /\b#{ADVISOR}\b.*\b#{ADVISOR_ACTION}\b/i,
       /\bpronto te #{ADVISOR_ACTION}\b/i
     ].freeze
+    # Al pasar a un asesor o dar de baja el asistente ya no responde: no se ofrece.
+    HELP_OFFER = /\batent[oa]s?\b|cualquier (?:otra )?(?:cosa|duda|consulta|pregunta)|\bestoy (?:aqui|para)\b|\baqui estare\b/i
     CONDITIONAL = /\A\W*si\b|\bsi (?:quieres|deseas|prefieres|gustas|te interesa|lo necesitas)\b/i
 
     class DeliveryError < StandardError; end
@@ -267,7 +269,8 @@ module AiAgent
 
         # Cómo escribir
         #{@config.tone}
-        - Mensajes cortos (máximo 3 o 4 líneas). Una sola pregunta por mensaje, sobre un solo tema.
+        - Mensajes cortos (máximo 3 o 4 líneas). Una sola pregunta por mensaje, sobre un solo tema: no unas dos
+          preguntas en una misma frase con «y».
         - Revisa la conversación antes de preguntar: no repitas lo que ya preguntaste ni lo que el cliente ya dijo.
         - No agradezcas una confirmación que el cliente no te ha dado.
         - No ofrezcas enviar material o información que no puedes enviar tú en este chat.
@@ -410,8 +413,9 @@ module AiAgent
           #{"Lugar o enlace de la reunión: #{@config.calendar['location']}" if @config.calendar['location'].present?}
         TEXT
       else
-        "Si el cliente quiere agendar una reunión o visita, pregúntale qué día y hora le queda bien y usa " \
-          "pasar_a_asesor indicando esa preferencia, para que un asesor la confirme. Tú no puedes agendar: " \
+        "Si el cliente quiere agendar una reunión o visita, pregúntale qué día y hora le queda bien; si solo te da " \
+          "el día, pregúntale la hora. Luego usa pasar_a_asesor indicando esa preferencia, para que un asesor la " \
+          "confirme. Tú no puedes agendar: " \
           "nunca digas que la reunión quedó agendada o confirmada; dile que un asesor le confirmará ese horario."
       end
     end
@@ -481,7 +485,7 @@ module AiAgent
     # - En los demás casos, una sola pregunta por mensaje.
     def shape_reply(reply, tools, chat)
       notice = @config.privacy_notice
-      return limit_questions(reply, 0) if tools.handoff || tools.opt_out
+      return without_help_offers(limit_questions(reply, 0)) if tools.handoff || tools.opt_out
       return reply if reply.to_s.include?(notice)
       return limit_questions(reply, 1) unless privacy_notice_due?(tools, chat)
 
@@ -492,6 +496,13 @@ module AiAgent
       return false unless tools.consent_missing?
 
       tools.consent_blocked || chat.none? { |m| m[:role] == "assistant" && m[:content].include?(@config.privacy_notice) }
+    end
+
+    def without_help_offers(reply)
+      lines = reply.split("\n", -1).map do |line|
+        line.split(SENTENCE_BREAK).reject { |sentence| I18n.transliterate(sentence).match?(HELP_OFFER) }.join(" ")
+      end
+      lines.join("\n").gsub(/\n{3,}/, "\n\n").strip
     end
 
     # Deja las primeras `max` frases con pregunta y quita las demás, junto con

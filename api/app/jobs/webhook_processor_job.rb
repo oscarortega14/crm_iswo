@@ -111,12 +111,18 @@ class WebhookProcessorJob < ApplicationJob
               status:              "delivered",
               raw_payload:         m
             )
-            opportunity&.touch_activity!
+            opportunity&.touch_activity!(recalc_temperature: !classified_by_assistant?(opportunity))
             Notifications::WhatsappMessageNotifier.call(message: msg)
           end
         end
       end
     end
+  end
+
+  # La calificación del asistente manda: un mensaje entrante no la cambia por la
+  # de las reglas (si no, se pierde y vuelve a saltar la alerta de lead caliente).
+  def classified_by_assistant?(opportunity)
+    opportunity&.opportunity_logs&.where(action: "classify")&.where("changes_data ->> 'source' = 'ai_agent'")&.exists? || false
   end
 
   def resolve_tenant_by_setting(path, value)

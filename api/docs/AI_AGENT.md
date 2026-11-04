@@ -35,6 +35,8 @@ Reglas de seguridad:
 - En una **ráfaga de mensajes** responde solo al último.
 - **Una persona que escribe desde el CRM pausa el asistente** en ese chat. Se reanuda con el botón «Asistente en pausa» de la bandeja.
 - Si el asistente le dice al cliente que un asesor hará algo y no usó `pasar_a_asesor`, el sistema lo pasa: avisa al equipo y pausa el chat.
+- Al pasar a un asesor, si el cliente autorizó sus datos, se crea un recordatorio pendiente para el asesor, con vencimiento a 1 hora.
+- Un mensaje entrante no recalcula la temperatura de una oportunidad que el asistente ya calificó.
 - Si el último mensaje del cliente trae un día y una fecha que no coinciden, el prompt se lo indica al modelo para que lo aclare.
 - Los mensajes del asistente, de las campañas y de los avisos de recordatorio se guardan con `automated = true`. No cuentan como respuesta de una persona.
 - Solo responde a mensajes recientes del cliente, dentro de la ventana de 24 h de WhatsApp, así que usa texto libre sin plantilla.

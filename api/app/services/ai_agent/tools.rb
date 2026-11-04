@@ -116,6 +116,8 @@ module AiAgent
         }
       }
     }.freeze
+    HANDOFF_REMINDER_AFTER = 1.hour
+
     NEEDS_CONSENT = %w[calificar_lead guardar_datos_contacto registrar_referido agendar_cita reprogramar_cita].freeze
 
     # Herramientas que solo consultan: no cambian nada en el CRM ni en la agenda.
@@ -303,6 +305,7 @@ module AiAgent
       return "Conversación pasada a un asesor (prueba)" if @dry_run
 
       @contact.update_columns(whatsapp_automation_paused_at: Time.current, updated_at: Time.current)
+      create_handoff_reminder(args["motivo"])
       notify_team(
         kind: "ai_agent_handoff",
         title: "#{@contact.display_name} necesita un asesor",
@@ -310,6 +313,28 @@ module AiAgent
       )
       "Conversación pasada a un asesor. Dile que una persona del equipo le responderá pronto y despídete, sin " \
         "preguntas ni ofrecer más ayuda: no vuelvas a responder en este chat."
+    end
+
+    # El asesor ve el pendiente en Recordatorios. Sin autorización de datos no se
+    # abre oportunidad, y un recordatorio la exige: queda solo la notificación.
+    # Si falla no frena el paso a asesor: el chat ya está en pausa.
+    def create_handoff_reminder(reason)
+      return if consent_missing?
+
+      opportunity = ensure_opportunity!
+      owner = opportunity&.owner_user
+      return unless Reminders::StaffRecipient.eligible?(owner)
+
+      subject = "Atender a #{@contact.display_name}"
+      return if opportunity.reminders.status_pending.exists?(subject: subject)
+
+      reminder = opportunity.reminders.create!(
+        tenant: @contact.tenant, user: owner, remind_at: HANDOFF_REMINDER_AFTER.from_now, channel: "in_app",
+        subject: subject, message: "El asistente IA pasó la conversación: #{reason.to_s.truncate(300)}"
+      )
+      Reminders::DueSchedule.enqueue!(reminder)
+    rescue StandardError => e
+      Rails.logger.warn("[AiAgent::Tools] recordatorio al pasar a asesor: #{e.class}: #{e.message}")
     end
 
     # La baja se registra después de enviar la despedida (AiAgent::Responder):

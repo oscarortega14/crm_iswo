@@ -330,6 +330,51 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  describe "recordatorio al pasar a un asesor" do
+    let(:handoff_client) do
+      FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Demo el viernes 13 a las 3 pm" } } ] },
+                           { content: "Una persona te responderá pronto." })
+    end
+
+    it "crea un recordatorio para el asesor con el motivo, a una hora, y no lo repite" do
+      freeze_time do
+        described_class.call(message: inbound("Quiero una demo"), client: handoff_client)
+
+        reminder = opportunity.reminders.status_pending.sole
+        expect(reminder).to have_attributes(user_id: owner.id, channel: "in_app", remind_at: 1.hour.from_now,
+                                            subject: "Atender a #{contact.display_name}")
+        expect(reminder.message).to include("Demo el viernes 13 a las 3 pm")
+      end
+
+      contact.update_columns(whatsapp_automation_paused_at: nil)
+      client = FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Otra vez" } } ] },
+                                    { content: "Una persona te responderá pronto." })
+      described_class.call(message: inbound("Un asesor, por favor"), client: client)
+      expect(opportunity.reminders.count).to eq(1)
+    end
+
+    it "sin autorización no crea recordatorio ni oportunidad, pero sí avisa" do
+      contact.update!(data_consent_at: nil, data_consent_source: nil)
+      opportunity.discard if opportunity.respond_to?(:discard)
+      expect { described_class.call(message: inbound("Quiero un asesor"), client: handoff_client) }
+        .not_to(change { [ Reminder.count, Opportunity.kept.count ] })
+      expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
+    end
+
+    it "si no se puede crear, el paso a asesor sigue" do
+      allow(Reminders::DueSchedule).to receive(:enqueue!).and_raise(StandardError, "falló")
+      result = described_class.call(message: inbound("Quiero una demo"), client: handoff_client)
+      expect(result.status).to eq("handoff")
+      expect(contact.reload.whatsapp_automation_paused?).to be(true)
+    end
+
+    it "en la prueba no crea nada" do
+      described_class.preview(tenant: tenant, messages: [ { "role" => "user", "content" => "un asesor" } ], consent: true,
+                              client: handoff_client)
+      expect(Reminder.count).to eq(0)
+    end
+  end
+
   describe "promesas de que un asesor se encargará" do
     it "si dice que pasó la solicitud a un asesor sin hacerlo, la pasa y avisa" do
       client = FakeOpenaiClient.new({ content: "He pasado tu solicitud para la demo a un asesor. Pronto te confirmarán. ¿Quieres material?" })
@@ -423,6 +468,15 @@ RSpec.describe AiAgent::Responder do
       result = described_class.call(message: inbound("El viernes a las 3 pm"), client: client)
       expect(result.status).to eq("handoff")
       expect(result.reply).to eq("Un asesor te confirmará ese horario.")
+    end
+
+    it "al pasar a un asesor no ofrece seguir atento" do
+      [ "¡Quedo atento a cualquier otra cosa!", "Quedan atentos para cualquier duda.", "Estoy aquí si necesitas algo." ].each do |offer|
+        client = FakeOpenaiClient.new({ content: "Una persona del equipo te responderá pronto. #{offer}" })
+        contact.update_columns(whatsapp_automation_paused_at: nil)
+        expect(described_class.call(message: inbound("Quiero una demo"), client: client).reply)
+          .to eq("Una persona del equipo te responderá pronto.")
+      end
     end
 
     it "si al pasar a un asesor solo quedaba una pregunta, usa el mensaje de respaldo" do

@@ -51,6 +51,44 @@ RSpec.describe WebhookProcessorJob, type: :job do
     end
 
     context "mensaje entrante", :without_tenant do
+      def inbound_for(tenant, classified:)
+        ActsAsTenant.with_tenant(tenant) do
+          create(:ad_integration, :cloud, tenant: tenant, account_identifier: "555000111")
+          contact = create(:contact, tenant: tenant, phone_e164: "+573001112222")
+          pipeline = create(:pipeline_with_stages, tenant: tenant)
+          opp = create(:opportunity, :skip_bant_recalc, tenant: tenant, contact: contact,
+                                                        owner_user: create(:user, :consultant, tenant: tenant), pipeline: pipeline,
+                                                        pipeline_stage: pipeline.pipeline_stages.first, temperature: "hot")
+          if classified
+            opp.opportunity_logs.create!(tenant: tenant, action: "classify",
+                                         changes_data: { temperature: "hot", source: "ai_agent" })
+          end
+          opp
+        end
+      end
+
+      def deliver_inbound
+        payload = { "entry" => [ { "changes" => [ { "value" => {
+          "metadata" => { "phone_number_id" => "555000111", "display_phone_number" => "573109998877" },
+          "messages" => [ { "id" => "wamid.TEMP1", "from" => "573001112222", "type" => "text", "text" => { "body" => "Hola" } } ]
+        } } ] } ] }
+        described_class.new.perform("whatsapp_cloud", payload)
+      end
+
+      it "un mensaje entrante no cambia la temperatura que puso el asistente" do
+        tenant = create(:tenant)
+        opp = inbound_for(tenant, classified: true)
+        deliver_inbound
+        ActsAsTenant.with_tenant(tenant) { expect(opp.reload.temperature).to eq("hot") }
+      end
+
+      it "sin calificación del asistente sigue recalculando por reglas" do
+        tenant = create(:tenant)
+        opp = inbound_for(tenant, classified: false)
+        deliver_inbound
+        ActsAsTenant.with_tenant(tenant) { expect(opp.reload.temperature).to eq("warm") }
+      end
+
       it "persiste payload estilo Meta (text, contacts.profile, display_phone_number)" do
         t = create(:tenant)
         ActsAsTenant.with_tenant(t) do
