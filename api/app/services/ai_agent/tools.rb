@@ -21,7 +21,8 @@ module AiAgent
     }.freeze
 
     # Por qué pasó a un asesor (RFC-001 v2 del asistente §9): los primeros los
-    # elige el modelo; los últimos los pone el sistema.
+    # elige el modelo; los últimos los pone el sistema (precio_no_aprobado:
+    # AiAgent::PriceGuard).
     HANDOFF_TYPES = {
       "pidio_asesor" => "Pidió una persona",
       "compra_o_cotizacion" => "Compra o cotización",
@@ -32,7 +33,8 @@ module AiAgent
       "otro" => "Otro",
       "promesa" => "Prometió un asesor",
       "multimedia" => "Audio o archivo",
-      "falla_ia" => "Falla del asistente"
+      "falla_ia" => "Falla del asistente",
+      "precio_no_aprobado" => "Precio no aprobado"
     }.freeze
     MODEL_HANDOFF_TYPES = %w[pidio_asesor compra_o_cotizacion molesto sin_informacion agenda datos_personales
                              otro].freeze

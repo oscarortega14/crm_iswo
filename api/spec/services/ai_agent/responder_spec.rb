@@ -128,6 +128,42 @@ RSpec.describe AiAgent::Responder do
     expect(described_class.call(message: inbound("¿hola?"), client: FakeOpenaiClient.new).status).to eq("skipped")
   end
 
+  describe "filtro de precios (RFC §6 y §16)" do
+    it "un precio que no está en la información aprobada no se envía: aviso fijo y pasa a un asesor" do
+      msg = inbound("¿Cuánto cuesta?")
+      client = FakeOpenaiClient.new({ content: "El plan cuesta $1.500.000 al año. ¿Agendamos una demo?" })
+
+      result = described_class.call(message: msg, client: client)
+
+      expect(result.status).to eq("handoff")
+      expect(result.run.reply_message.body).to eq(described_class::PRICE_GUARD_REPLY)
+      expect(result.run.handoff_type).to eq("precio_no_aprobado")
+      blocked = result.run.tool_calls.find { |c| c["name"] == "filtro_precios" }
+      expect(blocked["arguments"]).to include("valores" => [ "$1.500.000" ], "frase" => "El plan cuesta $1.500.000 al año.")
+      expect(contact.reload.whatsapp_automation_paused?).to be(true)
+      expect(Notification.find_by(kind: "ai_agent_handoff").body).to include("(Precio no aprobado)")
+    end
+
+    it "un precio de la información del negocio sí se envía" do
+      tenant.ai_agent_config.update!(business_info: "ISWO: software ISO 9001. Plan anual: 1.200.000 pesos.")
+      result = described_class.call(message: inbound("¿Cuánto cuesta?"),
+                                    client: FakeOpenaiClient.new({ content: "El plan anual vale $1.200.000." }))
+
+      expect(result.status).to eq("replied")
+      expect(result.run.reply_message.body).to eq("El plan anual vale $1.200.000.")
+    end
+
+    it "en la prueba también se bloquea y se ve en las acciones" do
+      result = described_class.preview(tenant: tenant, consent: true,
+                                       messages: [ { "role" => "user", "content" => "¿Hay descuento?" } ],
+                                       client: FakeOpenaiClient.new({ content: "Sí, te damos el 20 % de descuento." }))
+
+      expect(result.reply).to eq(described_class::PRICE_GUARD_REPLY)
+      expect(result.status).to eq("handoff")
+      expect(result.tool_calls.map { |c| c["name"] }).to eq(%w[filtro_precios pasar_a_asesor])
+    end
+  end
+
   describe "trazabilidad (RFC §13)" do
     it "cada respuesta guarda la versión de las instrucciones, la del código y cuánto tardó" do
       msg = inbound("¿Qué hacen?")

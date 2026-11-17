@@ -13,6 +13,8 @@ module AiAgent
   #    (#honor_advisor_promise).
   #    La respuesta pasa por #shape_reply: aviso de autorización, una sola
   #    pregunta por mensaje y ninguna al pasar a un asesor o dar de baja.
+  #    Luego por #guard_prices: un precio o porcentaje que no está en la
+  #    información aprobada no se envía y el chat pasa a un asesor.
   # 3. Envía la respuesta por WhatsApp como mensaje automático (texto libre:
   #    siempre contesta a un mensaje reciente del cliente, dentro de las 24 h).
   # 4. Registra todo en AiAgentRun (tokens = costo).
@@ -42,6 +44,8 @@ module AiAgent
     }.freeze
     MEDIA_DEFAULT_REPLY = "Por ahora solo puedo leer mensajes de texto 🙏 ¿Me lo cuentas por escrito, por favor?"
     MEDIA_NOTICE = "aviso_multimedia" # se registra como herramienta en AiAgentRun
+    PRICE_GUARD = "filtro_precios"     # ídem: respuesta bloqueada por AiAgent::PriceGuard
+    PRICE_GUARD_REPLY = "Ese valor te lo confirma una persona de nuestro equipo, que te escribirá pronto."
     MEDIA_IGNORED = %w[sticker].freeze
     ERROR_ALERT_EVERY = 1.hour
     SENTENCE_BREAK = /(?<=[.!?…])\s+/
@@ -104,6 +108,7 @@ module AiAgent
       reply, calls, usage = converse(messages, tools)
       honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, chat)
+      reply = guard_prices(reply, tools, calls, chat)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       return finish(contact, message, "skipped", calls, usage, error: "respuesta vacía") if reply.blank?
@@ -131,6 +136,7 @@ module AiAgent
       reply, calls, = converse([ system_message(contact, nil, history) ] + history, tools)
       honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, history)
+      reply = guard_prices(reply, tools, calls, history)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       Result.new(status: tools.handoff ? "handoff" : "replied", reply: reply, tool_calls: calls)
@@ -465,6 +471,29 @@ module AiAgent
     def notice_shown?(chat)
       last = chat.reverse.find { |m| m[:role] == "assistant" }
       last.present? && last[:content].include?(@config.privacy_notice)
+    end
+
+    # RFC-001 v2 del asistente §6 y §16: ningún precio ni condición sale de la
+    # información aprobada (AiAgent::PriceGuard). Si la respuesta trae uno, no
+    # se envía: el cliente recibe un aviso fijo y el chat pasa a un asesor; la
+    # frase bloqueada queda en el registro para revisar la información.
+    def guard_prices(reply, tools, calls, chat)
+      finding = PriceGuard.check(
+        reply, approved: [ @config.business_info, @config.faq, @config.sales_process ],
+               client_texts: chat.select { |m| m[:role] == "user" }.map { |m| m[:content] }
+      )
+      return reply unless finding
+
+      calls << { "name" => PRICE_GUARD, "automatic" => true,
+                 "arguments" => { "valores" => finding.values, "frase" => finding.sentence.truncate(300) },
+                 "result" => "No se envió: valor fuera de la información aprobada" }
+      return OPT_OUT_FALLBACK if tools.opt_out
+
+      unless tools.handoff
+        calls << system_handoff(tools, "precio_no_aprobado",
+                                "El asistente iba a decir un valor no aprobado: #{finding.sentence.truncate(120)}")
+      end
+      PRICE_GUARD_REPLY
     end
 
     # Si le dijo al cliente que un asesor se encargará y no lo pasó, lo pasa: el

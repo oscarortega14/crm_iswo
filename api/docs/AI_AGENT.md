@@ -55,6 +55,13 @@ Reglas de seguridad:
   - cuando se resuelva, reanuda los chats con «Asistente en pausa».
 - **Mensaje nuevo mientras piensa.** Si el cliente escribió de nuevo mientras el asistente preparaba la respuesta, no la envía: responde el mensaje más reciente con todo el contexto. La excepción es cuando ya hizo algo que hay que confirmarle (agendar, pasar a asesor, baja).
 - **Se presenta como asistente virtual** y solo atiende temas del negocio.
+- **Filtro de precios** (`AiAgent::PriceGuard`, RFC §6 y §16): antes de enviar, se buscan montos con moneda
+  ($, COP, USD, pesos, dólares, millones) y porcentajes. Cada valor debe estar en la información del negocio,
+  las preguntas frecuentes o el proceso comercial (con o sin moneda, «1,2 millones» = «$1.200.000»), o en lo
+  que escribió el cliente. Si no, la respuesta no se envía: el cliente recibe «Ese valor te lo confirma una
+  persona de nuestro equipo…», el chat pasa a un asesor (tipo `precio_no_aprobado`) y la frase bloqueada
+  queda en Actividad (`filtro_precios`). También aplica en «Probar el asistente». Horas, fechas y cantidades
+  sin moneda («100 módulos», «10 usuarios») no se revisan.
 
 ## Proceso comercial (hasta comprar y recomendar)
 
