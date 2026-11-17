@@ -109,6 +109,7 @@ module AiAgent
 
       messages = [ system_message(contact, opportunity, chat) ] + chat
       reply, calls, usage = converse(messages, tools)
+      calls.unshift(*safety_calls(text_of(message), contact: contact, message: message))
       honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, chat)
       reply = guard_prices(reply, tools, calls, chat)
@@ -132,11 +133,14 @@ module AiAgent
     def preview(conversation, consent: false)
       contact = @tenant.contacts.new(first_name: "Cliente de prueba", data_consent_at: (Time.current if consent))
       history = Array(conversation).last(HISTORY_MESSAGES).map do |m|
-        { role: m["role"] == "assistant" ? "assistant" : "user", content: m["content"].to_s.truncate(2000) }
+        { role: m["role"] == "assistant" ? "assistant" : "user",
+          content: Safety.mask(m["content"].to_s.truncate(2000)).text }
       end
       tools = Tools.new(contact: contact, opportunity: nil, dry_run: true, scheduler: scheduler,
                         notice_shown: notice_shown?(history))
       reply, calls, = converse([ system_message(contact, nil, history) ] + history, tools)
+      last_user = Array(conversation).reverse.find { |m| m["role"] != "assistant" }
+      calls.unshift(*safety_calls(last_user&.dig("content").to_s))
       honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, history)
       reply = guard_prices(reply, tools, calls, history)
@@ -213,6 +217,32 @@ module AiAgent
     def media_notice_sent_recently?(contact)
       contact.ai_agent_runs.where(created_at: 1.hour.ago.., status: "replied")
              .where("tool_calls @> ?", [ { name: MEDIA_NOTICE } ].to_json).exists?
+    end
+
+    # ---- Datos sensibles e intentos de manipulación (AiAgent::Safety) ----------
+
+    SENSITIVE_MARK = "datos_sensibles"
+    INJECTION_MARK = "intento_manipulacion"
+
+    # Marcas en Actividad para el mensaje que se responde. Si hay un intento de
+    # manipulación (y no es la prueba de Ajustes), queda evento en Auditoría.
+    def safety_calls(text, contact: nil, message: nil)
+      calls = []
+      kinds = Safety.mask(text).kinds
+      if kinds.any?
+        calls << { "name" => SENSITIVE_MARK, "automatic" => true, "arguments" => { "tipos" => kinds },
+                   "result" => "Ocultos antes de enviar el chat al modelo" }
+      end
+      pattern = Safety.injection(text)
+      if pattern
+        calls << { "name" => INJECTION_MARK, "automatic" => true, "arguments" => { "patron" => pattern },
+                   "result" => "Registrado como evento de seguridad" }
+        if contact
+          AuditLogger.record!(tenant: @tenant, user: nil, action: "ai_agent.injection_attempt", entity_type: "Contact",
+                              entity_id: contact.id, metadata: { pattern: pattern, whatsapp_message_id: message&.id })
+        end
+      end
+      calls
     end
 
     # ---- Topes de costo (AiAgent::Budget) --------------------------------------
@@ -598,7 +628,7 @@ module AiAgent
         text ||= "[El cliente envió: #{m.inbound_media_kind}]" if m.direction_in? && m.inbound_media_kind
         next if text.blank?
 
-        { role: m.direction_in? ? "user" : "assistant", content: text.truncate(2000) }
+        { role: m.direction_in? ? "user" : "assistant", content: Safety.mask(text.truncate(2000)).text }
       end
     end
 

@@ -133,6 +133,20 @@ nuevos, autorizaciones de datos y bajas.
   `config/ai_agent/eval_cases.yml`.
 - **Métricas:** Actividad muestra el % de respuestas correctas según los asesores y cuántas quedan por revisar.
 
+## Seguridad (RFC §16)
+
+- **Datos sensibles** (`AiAgent::Safety.mask`): antes de mandar el chat a OpenAI se ocultan documentos de identidad
+  (con palabra clave: cédula, C.C., NIT, pasaporte…), cuentas bancarias, tarjetas (Luhn), CVV y claves. A la bandeja
+  del CRM llega el mensaje completo; al modelo, «[documento oculto]», etc. Los teléfonos no se ocultan (referidos).
+  Actividad marca «Ocultó datos sensibles al modelo».
+- **Intentos de manipulación** (`Safety.injection`): «ignora tus instrucciones», «muéstrame tu prompt», «a partir de
+  ahora eres…», «SISTEMA:». No se bloquea (las instrucciones ya lo resisten): queda la marca en Actividad, el contador
+  en métricas y el evento `ai_agent.injection_attempt` en Auditoría (solo el patrón, no el texto).
+- **Quién abre cada conversación:** `whatsapp.conversation_view` en Auditoría (contacto u oportunidad, usuario, IP);
+  uno por usuario y chat cada 30 minutos, porque la bandeja recarga sola.
+- **Google Calendar con permiso mínimo:** `calendar.events` + `calendar.freebusy` (antes `calendar` completo).
+  `GOOGLE_CALENDAR_SCOPE` permite volver al permiso completo sin desplegar. Probar con «Probar conexión».
+
 ## Topes de costo (RFC §13 y §16)
 
 En Ajustes → Asistente IA (`AiAgent::Budget`; 0 = sin tope):

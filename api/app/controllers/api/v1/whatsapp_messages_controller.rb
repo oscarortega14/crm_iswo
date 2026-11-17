@@ -23,6 +23,7 @@ module Api
                   policy_scope(WhatsappMessage)
                 end
 
+        log_conversation_view
         render_collection(scope.recent.includes(:ai_agent_reply_run), with: WhatsappMessageSerializer)
       end
 
@@ -91,6 +92,27 @@ module Api
           ip_address:  request.remote_ip,
           user_agent:  request.user_agent
         )
+      end
+
+      # Quién abrió qué conversación (RFC-001 v2 §16, ISO A.8.15). La bandeja
+      # recarga cada pocos segundos: un evento por usuario y chat cada 30 min.
+      VIEW_LOG_WINDOW = 30.minutes
+
+      def log_conversation_view
+        entity_type, entity_id = if params[:opportunity_id].present?
+                                   [ "Opportunity", params[:opportunity_id].to_i ]
+        elsif params[:contact_id].present?
+                                   [ "Contact", params[:contact_id].to_i ]
+        end
+        return unless entity_type
+
+        recent = AuditEvent.where(tenant: current_tenant, user: current_user, action: "whatsapp.conversation_view",
+                                  entity_type: entity_type, entity_id: entity_id, created_at: VIEW_LOG_WINDOW.ago..)
+        return if recent.exists?
+
+        AuditLogger.record!(tenant: current_tenant, user: current_user, action: "whatsapp.conversation_view",
+                            entity_type: entity_type, entity_id: entity_id,
+                            ip_address: request.remote_ip, user_agent: request.user_agent)
       end
 
       def set_opportunity

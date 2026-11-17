@@ -91,5 +91,19 @@ RSpec.describe "Api::V1::WhatsappMessages (oportunidad)", type: :request do
       ids = json["data"].map { |d| d["id"].to_i }
       expect(ids).to eq([mine.id])
     end
+
+    it "deja en auditoría quién abrió la conversación, una vez cada 30 minutos" do
+      3.times { get "/api/v1/whatsapp_messages", params: { contact_id: contact.id }, headers: auth_headers(admin) }
+      events = AuditEvent.where(action: "whatsapp.conversation_view")
+      expect(events.pluck(:user_id, :entity_type, :entity_id)).to eq([ [ admin.id, "Contact", contact.id ] ])
+
+      travel 31.minutes do
+        get "/api/v1/whatsapp_messages", params: { contact_id: contact.id }, headers: auth_headers(admin)
+      end
+      expect(events.count).to eq(2)
+
+      get "/api/v1/whatsapp_messages", headers: auth_headers(admin)
+      expect(events.count).to eq(2)
+    end
   end
 end

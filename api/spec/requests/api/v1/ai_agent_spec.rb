@@ -107,7 +107,8 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
       "demos_completed" => 1, "handoffs" => 1, "referrals" => 1, "consents" => 1, "opt_outs" => 1,
       "handoffs_by_type" => { "compra_o_cotizacion" => 1 },
       "response_time" => { "median_ms" => 10_000, "p90_ms" => 10_800, "samples" => 2 },
-      "ratings" => { "correct" => 0, "partial" => 0, "incorrect" => 0 }, "review_pending" => 0
+      "ratings" => { "correct" => 0, "partial" => 0, "incorrect" => 0 }, "review_pending" => 0,
+      "injection_attempts" => 0, "sensitive_masked" => 0
     )
   end
 

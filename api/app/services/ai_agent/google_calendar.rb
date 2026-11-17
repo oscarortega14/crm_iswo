@@ -17,7 +17,11 @@ module AiAgent
     # GOOGLE_API_BASE / GOOGLE_TOKEN_URL solo para pruebas locales con un servidor simulado.
     TOKEN_URL = ENV.fetch("GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
     API_BASE  = ENV.fetch("GOOGLE_API_BASE", "https://www.googleapis.com/calendar/v3")
-    SCOPE     = "https://www.googleapis.com/auth/calendar"
+    # Permiso mínimo (RFC-001 v2 §16): crear/mover/borrar eventos y consultar
+    # libre/ocupado; no lee ni cambia la configuración de los calendarios.
+    # GOOGLE_CALENDAR_SCOPE permite volver a «…/auth/calendar» si hiciera falta.
+    SCOPE     = ENV.fetch("GOOGLE_CALENDAR_SCOPE",
+                          "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy")
 
     class Error < StandardError; end
 

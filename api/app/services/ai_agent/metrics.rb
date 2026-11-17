@@ -35,6 +35,8 @@ module AiAgent
         response_time: response_time,
         ratings: AiAgentRun::RATINGS.index_with { |r| runs.where(rating: r).count },
         review_pending: @tenant.ai_agent_runs.review_queue.where(created_at: 90.days.ago..).count,
+        injection_attempts: runs.where("tool_calls @> ?", [ { name: Responder::INJECTION_MARK } ].to_json).count,
+        sensitive_masked: runs.where("tool_calls @> ?", [ { name: Responder::SENSITIVE_MARK } ].to_json).count,
         referrals: referrals,
         consents: @tenant.contacts.where(data_consent_source: "ai_agent", data_consent_at: @since..).count,
         opt_outs: @tenant.contacts.where(whatsapp_opt_out_source: "ai_agent", whatsapp_opt_out_at: @since..).count
