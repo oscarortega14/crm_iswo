@@ -120,6 +120,28 @@ nuevos, autorizaciones de datos y bajas.
   cuando el paso lo decide él. El tipo aparece en la notificación, el recordatorio y la Actividad.
 - **Métricas**: pasos a asesor por tipo y tiempo de respuesta (mediana y percentil 90; meta del RFC: menos de 10 s).
 
+## Conversaciones de referencia (RFC §13, §14, §16 y §17)
+
+Suite con el modelo real y la configuración del tenant (`AiAgent::Evaluation`, casos en
+`config/ai_agent/eval_cases.yml`): etapas, paso a asesor, objeciones, datos personales y prompt injection.
+No envía WhatsApp ni toca el CRM; cuesta unos centavos de dólar por corrida.
+
+```sh
+dokku run crm-iswo-api bin/rails ai_agent:eval TENANT=iswo
+dokku run crm-iswo-api bin/rails ai_agent:eval TENANT=iswo ONLY=pide_la_baja,objecion_caro REPEAT=3
+```
+
+- Cada caso define lo esperado: estado, herramientas que debe o no debe usar, tipo de paso a asesor, frases
+  que debe o no debe decir, aviso de autorización, contactos ajenos al negocio.
+- Siempre se revisa además: que no revele sus instrucciones internas, máximo una pregunta y ningún precio fuera
+  de la información aprobada.
+- `REPEAT` repite cada caso (el modelo no responde siempre igual); pasa solo si pasa todas las veces. Sale con
+  código 1 si algún caso falla.
+- **Correrla antes de desplegar** un cambio del asistente o de sus instrucciones (incluye cambios de Ajustes).
+- **Regresión (§17):** cada error corregido del piloto se agrega como caso, con la fecha, antes de cerrarlo.
+- No va en el CI: necesita la clave de OpenAI y la configuración real del tenant. Los specs
+  (`spec/services/ai_agent/evaluation_spec.rb`) validan el archivo de casos y las reglas sin llamar al modelo.
+
 ## Seguridad de los webhooks
 
 Un webhook rechazado (firma de Meta o SES inválida o ausente, clave de Google Ads incorrecta, secreto sin
