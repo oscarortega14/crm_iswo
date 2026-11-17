@@ -111,6 +111,16 @@ module Api
         render_resource(@contact, with: ContactSerializer, params: { current_user: current_user })
       end
 
+      # POST /api/v1/contacts/:id/erase_personal_data — supresión (Ley 1581).
+      # Irreversible; también sirve para un contacto ya eliminado.
+      def erase_personal_data
+        @contact = policy_scope(Contact).find(params[:id])
+        authorize @contact, :erase_personal_data?
+        counts = Contacts::PersonalDataEraser.call(contact: @contact, actor: current_user,
+                                                   ip_address: request.remote_ip, user_agent: request.user_agent)
+        render json: { data: counts }, status: :ok
+      end
+
       def destroy
         authorize @contact
         audit_contact!("contact.destroy", @contact)

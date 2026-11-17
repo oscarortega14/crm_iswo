@@ -50,6 +50,7 @@ class Tenant < ApplicationRecord
 
   # ---- Callbacks ------------------------------------------------------------
   before_validation :normalize_slug
+  before_validation :normalize_data_retention
 
   # ---- Scopes ---------------------------------------------------------------
   scope :active, -> { kept.where(active: true) }
@@ -103,6 +104,16 @@ class Tenant < ApplicationRecord
     ad_integration_has_credentials?(preferred_whatsapp_cloud_integration)
   end
 
+  # Retención de conversaciones de WhatsApp (RFC-001 v2 del asistente §16,
+  # Ley 1581): días que se conservan; nil = sin borrado automático (por
+  # defecto, hasta que dirección defina el plazo). Mínimo 30 días.
+  RETENTION_MIN_DAYS = 30
+  RETENTION_MAX_DAYS = 3650
+
+  def conversation_retention_days
+    settings&.dig("data_retention", "conversation_days").presence&.to_i
+  end
+
   # Asistente IA de WhatsApp (settings["ai_agent"]).
   def ai_agent_config
     AiAgent::Config.new(self)
@@ -124,5 +135,13 @@ class Tenant < ApplicationRecord
 
   def normalize_slug
     self.slug = slug&.downcase&.strip
+  end
+
+  private def normalize_data_retention
+    retention = settings.is_a?(Hash) ? settings["data_retention"] : nil
+    return unless retention.is_a?(Hash)
+
+    days = Integer(retention["conversation_days"].to_s, exception: false)
+    retention["conversation_days"] = days&.positive? ? days.clamp(RETENTION_MIN_DAYS, RETENTION_MAX_DAYS) : nil
   end
 end

@@ -16,6 +16,8 @@ class ContactPolicy < ApplicationPolicy
   def create?           = admin? || manager? || consultant?
   def update?           = admin? || manager? || contact_owner?
   def destroy?          = admin?
+  # Supresión de datos personales (Ley 1581): irreversible, solo admin.
+  def erase_personal_data? = admin?
   def bulk_destroy?     = admin?
   # Marcar opt-in manual de WhatsApp (consentimiento verificado fuera del sistema,
   # ej. cliente existente, contacto que dio permiso presencial/telefónico).

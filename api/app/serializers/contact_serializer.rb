@@ -11,7 +11,7 @@ class ContactSerializer < ApplicationSerializer
 
   attributes :kind, :first_name, :last_name, :email,
              :company, :position, :city, :country,
-             :notes, :custom_fields, :discarded_at
+             :notes, :custom_fields, :discarded_at, :data_erased_at
 
   attribute :phone_e164 do |c|
     c.phone_e164_safe

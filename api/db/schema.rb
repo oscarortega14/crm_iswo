@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_17_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_17_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -155,6 +155,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_130000) do
     t.jsonb "custom_fields", default: {}, null: false, comment: "Campos extra por tenant"
     t.datetime "data_consent_at", comment: "autorizó el tratamiento de datos personales (Ley 1581)"
     t.string "data_consent_source", comment: "ai_agent (asistente IA por WhatsApp)"
+    t.datetime "data_erased_at", comment: "Se suprimieron sus datos personales (Ley 1581); solo queda el teléfono para respetar la baja"
     t.datetime "discarded_at", comment: "Soft-delete"
     t.string "document_id", comment: "Cédula / NIT"
     t.string "document_id_bidx"

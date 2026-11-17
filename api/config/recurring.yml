@@ -22,6 +22,12 @@ shared: &shared
     queue: low
     schedule: at 3am every day
 
+  # Retención de conversaciones (solo tenants con plazo; por defecto ninguno).
+  data_retention_job:
+    class: DataRetentionJob
+    queue: low
+    schedule: at 2:30am every day
+
   refresh_duplicate_cache_job:
     class: RefreshDuplicateCacheJob
     queue: low

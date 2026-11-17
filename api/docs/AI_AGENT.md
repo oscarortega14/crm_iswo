@@ -159,6 +159,21 @@ nuevos, autorizaciones de datos y bajas.
 - **Google Calendar con permiso mínimo:** `calendar.events` + `calendar.freebusy` (antes `calendar` completo).
   `GOOGLE_CALENDAR_SCOPE` permite volver al permiso completo sin desplegar. Probar con «Probar conexión».
 
+## Retención y supresión de datos (RFC §16, Ley 1581)
+
+- **Supresión a pedido** (`Contacts::PersonalDataEraser`, `POST /contacts/:id/erase_personal_data`, solo admin;
+  ficha del contacto → escudo, confirmando con «BORRAR»):
+  - Borra conversaciones de WhatsApp, formularios de landings y lo que anotó el asistente.
+  - Anonimiza el contacto, sus oportunidades (título, descripción, campos), los textos libres del historial
+    comercial, las citas y el correo en campañas.
+  - Conserva el teléfono cifrado con baja de WhatsApp y correo, para no volver a escribirle (si vuelve a escribir,
+    el asistente no responde), y las cifras sin datos personales.
+  - Queda en Auditoría `contact.personal_data_erased`. No borra eventos ya creados en Google Calendar.
+- **Retención automática** (Ajustes → General; `settings.data_retention.conversation_days`, mínimo 30):
+  - **Apagada por defecto** hasta que dirección defina el plazo (pregunta abierta del RFC §15).
+  - `DataRetentionJob` (2:30 a. m.) borra mensajes más viejos que el plazo y las notas del asistente sobre ellos.
+  - Queda en Auditoría `data_retention.purge`.
+
 ## Topes de costo (RFC §13 y §16)
 
 En Ajustes → Asistente IA (`AiAgent::Budget`; 0 = sin tope):

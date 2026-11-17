@@ -90,6 +90,7 @@ Rails.application.routes.draw do
         end
         member do
           post :claim                   # "Tomar lead" — inbox WhatsApp sin asignar
+          post :erase_personal_data     # supresión Ley 1581 (admin)
         end
       end
 

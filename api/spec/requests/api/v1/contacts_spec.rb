@@ -621,4 +621,18 @@ RSpec.describe "Api::V1::Contacts", type: :request do
       expect(response).to have_http_status(:forbidden)
     end
   end
+
+  describe "POST /api/v1/contacts/:id/erase_personal_data (Ley 1581)" do
+    let(:erasable) { create(:contact, tenant: tenant, first_name: "Laura", email: "laura@acme.com") }
+
+    it "admin suprime los datos, incluso de un contacto ya eliminado; manager no puede" do
+      post "/api/v1/contacts/#{erasable.id}/erase_personal_data", headers: auth_headers(create(:user, :manager, tenant: tenant))
+      expect(response).to have_http_status(:forbidden)
+
+      erasable.discard
+      post "/api/v1/contacts/#{erasable.id}/erase_personal_data", headers: auth_headers(create(:user, :admin, tenant: tenant))
+      expect(response).to have_http_status(:ok)
+      expect(Contact.unscoped.find(erasable.id)).to have_attributes(first_name: "Datos eliminados", email: nil)
+    end
+  end
 end
