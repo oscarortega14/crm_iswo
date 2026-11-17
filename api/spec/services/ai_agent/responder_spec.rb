@@ -128,6 +128,69 @@ RSpec.describe AiAgent::Responder do
     expect(described_class.call(message: inbound("¿hola?"), client: FakeOpenaiClient.new).status).to eq("skipped")
   end
 
+  describe "origen y campos del lead (RFC §4 y §7)" do
+    it "con un anuncio de Meta: lo usa como contexto y abre la oportunidad con fuente Meta" do
+      seller = create(:user, :consultant, tenant: tenant)
+      tenant.ai_agent_config.update!(default_owner_id: seller.id)
+      create(:lead_source, tenant: tenant, name: "WhatsApp", kind: "whatsapp")
+      create(:lead_source, tenant: tenant, name: "Meta Ads", kind: "meta")
+      newcomer = create(:contact, tenant: tenant, phone_e164: "+593990001234", owner_user: nil,
+                                  data_consent_at: 1.minute.ago, data_consent_source: "ai_agent")
+      msg = create(:whatsapp_message, :inbound, tenant: tenant, contact: newcomer, body: "Hola, vi el anuncio",
+                                                from_number: "+593990001234", to_number: "+5731999999999",
+                                                raw_payload: { "referral" => { "source_id" => "120211", "source_type" => "ad",
+                                                                               "headline" => "Software ISO 45001" } })
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "calificar_lead", arguments: { temperatura: "warm", resumen: "Le interesa SG-SST" } } ] },
+        { content: "¡Hola! ¿Para cuántas personas sería?" }
+      )
+
+      described_class.call(message: msg, client: client)
+
+      system = client.requests.first[:messages].first[:content]
+      expect(system).to include("Llegó escribiendo desde un anuncio", "«Software ISO 45001»")
+      expect(newcomer.opportunities.kept.open.first.lead_source.kind).to eq("meta")
+    end
+
+    it "guarda los campos personalizados del tenant sin pisar los que ya tienen valor" do
+      create(:tenant_field_definition, tenant: tenant, entity: "contact", key: "sector", label: "Sector")
+      create(:tenant_field_definition, tenant: tenant, entity: "contact", key: "tamano", label: "Tamaño",
+                                       field_type: "select", options: [ "1-10", "11-50", "51+" ])
+      create(:tenant_field_definition, tenant: tenant, entity: "opportunity", key: "normas", label: "Normas de interés")
+      contact.update!(custom_fields: { "sector" => "Construcción" })
+      client = FakeOpenaiClient.new(
+        { tool_calls: [
+          { name: "guardar_datos_contacto",
+            arguments: { campos: { "sector" => "Textil", "tamano" => "11-50", "inventado" => "x" } } },
+          { name: "calificar_lead",
+            arguments: { temperatura: "warm", resumen: "ISO 9001", campos: { "normas" => "ISO 9001, ISO 14001" } } }
+        ] },
+        { content: "¡Gracias! ¿Quieres ver una demo?" }
+      )
+
+      described_class.call(message: inbound("Somos 30 personas y queremos ISO 9001 y 14001"), client: client)
+
+      tool_names = client.requests.first[:tools].to_h { |t| [ t.dig(:function, :name), t.dig(:function, :parameters) ] }
+      expect(tool_names["guardar_datos_contacto"][:properties][:campos][:properties]["tamano"])
+        .to include(type: "string", enum: [ "1-10", "11-50", "51+" ])
+      expect(tool_names["calificar_lead"][:properties][:campos][:properties].keys).to eq([ "normas" ])
+      expect(contact.reload.custom_fields).to eq("sector" => "Construcción", "tamano" => "11-50")
+      expect(opportunity.reload.custom_fields).to include("normas" => "ISO 9001, ISO 14001")
+      expect(client.requests.first[:messages].first[:content]).to include("- Sector: Construcción")
+    end
+
+    it "descarta valores que no son de la lista" do
+      create(:tenant_field_definition, tenant: tenant, entity: "contact", key: "tamano", label: "Tamaño",
+                                       field_type: "select", options: [ "1-10", "11-50" ])
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "guardar_datos_contacto", arguments: { campos: { "tamano" => "unos 30" } } } ] },
+        { content: "Listo" }
+      )
+      described_class.call(message: inbound("Somos unos 30"), client: client)
+      expect(contact.reload.custom_fields).to eq({})
+    end
+  end
+
   describe "seguridad (RFC §16)" do
     it "no manda al modelo documentos ni tarjetas; la bandeja guarda el mensaje completo" do
       client = FakeOpenaiClient.new

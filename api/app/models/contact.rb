@@ -163,13 +163,20 @@ class Contact < ApplicationRecord
   # Evita 500 en listados si hay ciphertext corrupto (encrypt fallido previo).
   # Registra una vía de entrada (landing, importación, WhatsApp…) si no estaba ya
   # (mismo kind + label). No toca updated_at ni dispara callbacks.
-  def record_origin!(kind, label = nil, at: Time.current)
+  # details: datos extra del origen (p. ej. el anuncio de Meta: ad_id, headline…).
+  def record_origin!(kind, label = nil, at: Time.current, details: {})
     return if kind.blank? || new_record?
 
     list = Array(origins)
     return if list.any? { |o| o["kind"] == kind.to_s && o["label"].to_s == label.to_s }
 
-    update_column(:origins, list + [ { "kind" => kind.to_s, "label" => label.presence, "at" => at.utc.iso8601 }.compact ])
+    update_column(:origins, list + [ self.class.origin_entry(kind, label, at: at, details: details) ])
+  end
+
+  def self.origin_entry(kind, label = nil, at: Time.current, details: {})
+    details.to_h.stringify_keys.compact_blank.merge(
+      { "kind" => kind.to_s, "label" => label.presence, "at" => at.utc.iso8601 }.compact
+    )
   end
 
   def phone_e164_safe

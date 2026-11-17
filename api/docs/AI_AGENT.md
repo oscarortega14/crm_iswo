@@ -133,6 +133,18 @@ nuevos, autorizaciones de datos y bajas.
   `config/ai_agent/eval_cases.yml`.
 - **Métricas:** Actividad muestra el % de respuestas correctas según los asesores y cuántas quedan por revisar.
 
+## Origen del lead y campos (RFC §4 y §7)
+
+- **Anuncios de Meta (Click-to-WhatsApp):** el primer mensaje trae `referral` (anuncio, título, texto, `ctwa_clid`).
+  `WhatsApp::AdReferral` lo lee de `raw_payload`. Contacto nuevo: `source_kind: "meta"` y `source_label`
+  «Clic a WhatsApp: <título>»; existente: se suma el origen. El origen guarda `ad_id`, `headline`, `url` y
+  `ctwa_clid` (campaña). Durante 30 días el asistente recibe el anuncio como contexto y, si abre la oportunidad,
+  usa la fuente Meta (si el tenant la tiene; si no, WhatsApp).
+- **Campos del lead:** además de nombre, correo, empresa, cargo y ciudad, el asistente llena los campos activos de
+  Ajustes → Campos: los de contacto con `guardar_datos_contacto` y los de oportunidad con `calificar_lead`
+  (parámetro `campos`). Respeta el tipo (lista, número, fecha, sí/no), no pisa valores existentes y no vuelve a
+  preguntar lo que ya está. Para ISWO: crear «Sector», «Normas de interés» y «Tamaño de la empresa».
+
 ## Seguridad (RFC §16)
 
 - **Datos sensibles** (`AiAgent::Safety.mask`): antes de mandar el chat a OpenAI se ocultan documentos de identidad

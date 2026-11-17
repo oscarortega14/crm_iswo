@@ -96,7 +96,8 @@ class WebhookProcessorJob < ApplicationJob
 
             from         = m["from"]
             profile_name = profile_name_from_cloud_contacts(value["contacts"], from)
-            contact      = upsert_contact(tenant, from, profile_name: profile_name)
+            referral     = WhatsApp::AdReferral.from(m["referral"]) if m["referral"].is_a?(Hash)
+            contact      = upsert_contact(tenant, from, profile_name: profile_name, referral: referral)
             opportunity  = find_opportunity_for_inbound(tenant, contact, from)
             msg = tenant.whatsapp_messages.create!(
               contact:             contact,
@@ -156,7 +157,9 @@ class WebhookProcessorJob < ApplicationJob
           .first
   end
 
-  def upsert_contact(tenant, phone, profile_name: nil)
+  # referral: anuncio de Meta (Click-to-WhatsApp) por el que escribió; el
+  # origen queda como «meta» con el anuncio (RFC-001 v2 del asistente §4).
+  def upsert_contact(tenant, phone, profile_name: nil, referral: nil)
     parsed = Phonelib.parse(phone)
     e164 = parsed.e164
     raise ArgumentError, "teléfono WhatsApp inválido" if e164.blank?
@@ -164,6 +167,7 @@ class WebhookProcessorJob < ApplicationJob
     contact = tenant.contacts.kept.find_by(phone_e164: e164)
     if contact
       contact.record_origin!("whatsapp", "inbound") # p. ej. un contacto importado que escribió
+      contact.record_origin!("meta", referral.label, details: referral.details) if referral
       return contact
     end
 
@@ -174,6 +178,7 @@ class WebhookProcessorJob < ApplicationJob
     if deleted
       deleted.undiscard
       deleted.record_origin!("whatsapp", "inbound")
+      deleted.record_origin!("meta", referral.label, details: referral.details) if referral
       return deleted
     end
 
@@ -184,8 +189,9 @@ class WebhookProcessorJob < ApplicationJob
       first_name:   first_name,
       last_name:    last_name,
       phone_e164:   e164,
-      source_kind:  "whatsapp",
-      source_label: "inbound"
+      source_kind:  referral ? "meta" : "whatsapp",
+      source_label: referral ? referral.label : "inbound",
+      origins:      referral ? [ Contact.origin_entry("meta", referral.label, details: referral.details) ] : []
     )
   rescue ActiveRecord::RecordNotUnique
     tenant.contacts.find_by!(phone_e164: e164)

@@ -75,6 +75,53 @@ RSpec.describe WebhookProcessorJob, type: :job do
         described_class.new.perform("whatsapp_cloud", payload)
       end
 
+      describe "anuncio de Meta (Click-to-WhatsApp)" do
+        let(:referral) do
+          { "source_url" => "https://fb.me/abc", "source_id" => "120211", "source_type" => "ad",
+            "headline" => "Certifícate en ISO 9001", "body" => "Demo gratis", "ctwa_clid" => "ARAkLk" }
+        end
+
+        def deliver_from_ad(from)
+          payload = { "entry" => [ { "changes" => [ { "value" => {
+            "metadata" => { "phone_number_id" => "555000111", "display_phone_number" => "573109998877" },
+            "contacts" => [ { "wa_id" => from, "profile" => { "name" => "Laura Gil" } } ],
+            "messages" => [ { "id" => "wamid.AD#{from}", "from" => from, "type" => "text",
+                              "text" => { "body" => "Hola, vi el anuncio" }, "referral" => referral } ]
+          } } ] } ] }
+          described_class.new.perform("whatsapp_cloud", payload)
+        end
+
+        it "un contacto nuevo queda con origen Meta y los datos del anuncio" do
+          t = create(:tenant)
+          ActsAsTenant.with_tenant(t) { create(:ad_integration, :cloud, tenant: t, account_identifier: "555000111") }
+
+          deliver_from_ad("573005550001")
+
+          ActsAsTenant.with_tenant(t) do
+            c = t.contacts.find_by!(phone_e164: "+573005550001")
+            expect(c).to have_attributes(source_kind: "meta", source_label: "Clic a WhatsApp: Certifícate en ISO 9001")
+            expect(c.origins.sole).to include("kind" => "meta", "ad_id" => "120211", "ctwa_clid" => "ARAkLk",
+                                              "headline" => "Certifícate en ISO 9001")
+            expect(WhatsApp::AdReferral.latest_for(c).headline).to eq("Certifícate en ISO 9001")
+          end
+        end
+
+        it "un contacto existente suma el anuncio a sus orígenes" do
+          t = create(:tenant)
+          c = ActsAsTenant.with_tenant(t) do
+            create(:ad_integration, :cloud, tenant: t, account_identifier: "555000111")
+            create(:contact, tenant: t, phone_e164: "+573005550002", source_kind: "import")
+          end
+
+          deliver_from_ad("573005550002")
+
+          ActsAsTenant.with_tenant(t) do
+            expect(c.reload.source_kind).to eq("import")
+            expect(c.origins.map { |o| o["kind"] }).to eq(%w[import whatsapp meta])
+          end
+        end
+      end
+
       it "un mensaje entrante no cambia la temperatura que puso el asistente" do
         tenant = create(:tenant)
         opp = inbound_for(tenant, classified: true)

@@ -231,7 +231,82 @@ module AiAgent
 
     def definitions
       list = @scheduler ? DEFINITIONS + CALENDAR_DEFINITIONS : DEFINITIONS
+      list = with_custom_fields(list)
       consent_required? ? list + [ CONSENT_DEFINITION ] : list
+    end
+
+    # ---- Campos personalizados del tenant (RFC-001 v2 §7) ---------------------
+    # Los campos de Ajustes → Campos (p. ej. sector, normas de interés, tamaño
+    # de la empresa) se agregan como `campos` a guardar_datos_contacto (los del
+    # contacto) y a calificar_lead (los de la oportunidad). Así cada tenant
+    # define qué datos del lead recoge el asistente, sin tocar código.
+
+    CUSTOM_FIELD_TOOLS = { "contact" => "guardar_datos_contacto", "opportunity" => "calificar_lead" }.freeze
+
+    def custom_field_definitions
+      @custom_field_definitions ||= TenantFieldDefinition.where(tenant_id: @contact.tenant_id).active.ordered
+                                                         .where(entity: CUSTOM_FIELD_TOOLS.keys).to_a
+                                                         .group_by(&:entity)
+    end
+
+    def with_custom_fields(list)
+      return list if custom_field_definitions.empty?
+
+      list.map do |definition|
+        entity = CUSTOM_FIELD_TOOLS.key(definition.dig(:function, :name))
+        fields = custom_field_definitions[entity]
+        next definition if fields.blank?
+
+        definition.deep_dup.tap do |d|
+          d[:function][:parameters][:properties][:campos] = {
+            type: "object",
+            description: "Otros datos del cliente que el negocio registra. Guarda solo lo que el cliente dijo.",
+            properties: fields.to_h { |f| [ f.key, custom_field_schema(f) ] }
+          }
+        end
+      end
+    end
+
+    def custom_field_schema(field)
+      case field.field_type
+      when "number", "currency" then { type: "number", description: field.label }
+      when "boolean" then { type: "boolean", description: field.label }
+      when "date" then { type: "string", description: "#{field.label} (AAAA-MM-DD)" }
+      when "select"
+        { type: "string", description: field.label, enum: Array(field.options).map(&:to_s).presence }.compact
+      else { type: "string", description: field.label }
+      end
+    end
+
+    # Valores válidos y nuevos (no pisa lo que ya está): { key => valor }.
+    def custom_values(entity, input, current)
+      fields = custom_field_definitions[entity].to_a.index_by(&:key)
+      input.to_h.each_with_object({}) do |(key, raw), acc|
+        field = fields[key.to_s]
+        next unless field && current[field.key].blank?
+
+        value = cast_custom_value(field, raw)
+        acc[field.key] = value unless value.nil? || value == ""
+      end
+    end
+
+    def cast_custom_value(field, raw)
+      case field.field_type
+      when "number", "currency" then raw.is_a?(Numeric) ? raw : Float(raw.to_s.delete(" ,"), exception: false)
+      when "boolean" then [ true, false ].include?(raw) ? raw : nil
+      when "date" then Date.iso8601(raw.to_s).iso8601 rescue nil
+      when "select" then Array(field.options).map(&:to_s).include?(raw.to_s) ? raw.to_s : nil
+      else raw.to_s.strip.truncate(255)
+      end
+    end
+
+    def save_custom_fields(record, entity, input)
+      values = custom_values(entity, input, record.custom_fields || {})
+      return [] if values.empty?
+
+      record.update!(custom_fields: (record.custom_fields || {}).merge(values)) unless @dry_run
+      labels = custom_field_definitions[entity].to_a.index_by(&:key)
+      values.keys.map { |k| labels[k].label }
     end
 
     def consent_required? = @contact.tenant.ai_agent_config.consent_required?
@@ -287,7 +362,10 @@ module AiAgent
     def qualify(args)
       temperature = args["temperatura"].to_s
       return "Temperatura inválida" unless TEMPERATURES.include?(temperature)
-      return "Calificado como #{temperature} (prueba)" if @dry_run
+      if @dry_run
+        custom = args["campos"].is_a?(Hash) ? custom_values("opportunity", args["campos"], {}).keys : []
+        return "Calificado como #{temperature} (prueba)#{"; campos: #{custom.join(', ')}" if custom.any?}"
+      end
       return "Sin oportunidad abierta para calificar" unless ensure_opportunity!
 
       previous = @opportunity.temperature
@@ -303,7 +381,8 @@ module AiAgent
         )
       )
       notify_hot_lead(args["resumen"]) if temperature == "hot" && previous != "hot"
-      "Calificado como #{temperature}"
+      custom = args["campos"].is_a?(Hash) ? save_custom_fields(@opportunity, "opportunity", args["campos"]) : []
+      custom.any? ? "Calificado como #{temperature}; guardado: #{custom.join(', ')}" : "Calificado como #{temperature}"
     end
 
     def save_contact(args)
@@ -316,11 +395,13 @@ module AiAgent
 
         acc[field] = value
       end
-      return "Nada nuevo que guardar" if changes.empty?
-      return "Datos guardados (prueba): #{changes.keys.join(', ')}" if @dry_run
+      custom = args["campos"].is_a?(Hash) ? save_custom_fields(@contact, "contact", args["campos"]) : []
+      saved = changes.keys.map(&:to_s) + custom
+      return "Nada nuevo que guardar" if saved.empty?
+      return "Datos guardados (prueba): #{saved.join(', ')}" if @dry_run
 
-      @contact.update!(changes)
-      "Datos guardados: #{changes.keys.join(', ')}"
+      @contact.update!(changes) if changes.any?
+      "Datos guardados: #{saved.join(', ')}"
     end
 
     # No se pisan datos que ya existen, salvo el nombre provisional de WhatsApp.
@@ -512,7 +593,9 @@ module AiAgent
       owner = @contact.owner_user || tenant.ai_agent_config.default_owner
       return nil unless owner
 
-      source = tenant.lead_sources.active.find_by(kind: "whatsapp")
+      # Llegó por un anuncio de Meta (Click-to-WhatsApp): fuente Meta.
+      kinds = WhatsApp::AdReferral.latest_for(@contact) ? %w[meta whatsapp] : %w[whatsapp]
+      source = kinds.lazy.filter_map { |k| tenant.lead_sources.active.find_by(kind: k) }.first
       @opportunity = Contacts::ProspectOpportunityCreator.call(contact: @contact, actor: owner, origin: "ai_agent",
                                                                lead_source: source)
       @opportunity ||= @contact.opportunities.kept.open.order(last_activity_at: :desc).first
