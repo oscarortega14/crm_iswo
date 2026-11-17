@@ -106,8 +106,84 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
       "conversations" => 2, "leads" => { "cold" => 0, "warm" => 0, "hot" => 1 }, "demos" => 2,
       "demos_completed" => 1, "handoffs" => 1, "referrals" => 1, "consents" => 1, "opt_outs" => 1,
       "handoffs_by_type" => { "compra_o_cotizacion" => 1 },
-      "response_time" => { "median_ms" => 10_000, "p90_ms" => 10_800, "samples" => 2 }
+      "response_time" => { "median_ms" => 10_000, "p90_ms" => 10_800, "samples" => 2 },
+      "ratings" => { "correct" => 0, "partial" => 0, "incorrect" => 0 }, "review_pending" => 0
     )
+  end
+
+  describe "mejora continua: calificación del asesor y cola de revisión (RFC §17)" do
+    let(:own_contact)   { create(:contact, tenant: tenant, owner_user: consultant) }
+    let(:other_contact) { create(:contact, tenant: tenant, owner_user: manager) }
+
+    def run_for(contact, **attrs)
+      question = create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "¿Tienen módulo de SST?")
+      reply = create(:whatsapp_message, tenant: tenant, contact: contact, direction: "out", automated: true,
+                                        body: "Un asesor te confirma ese detalle.")
+      AiAgentRun.create!(tenant: tenant, contact: contact, status: "replied", trigger_message: question,
+                         reply_message: reply, **attrs)
+    end
+
+    it "admin y consultor (en sus chats) califican; el consultor no califica chats ajenos; el visor no" do
+      run = run_for(own_contact)
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(consultant),
+                                                    params: { rating: "incorrect", note: "No mencionó SST" }.to_json
+      expect(response).to have_http_status(:ok)
+      expect(run.reload).to have_attributes(rating: "incorrect", rating_note: "No mencionó SST", rated_by: consultant)
+
+      post "/api/v1/ai_agent/runs/#{run_for(other_contact).id}/rating", headers: auth_headers(consultant),
+                                                                       params: { rating: "correct" }.to_json
+      expect(response).to have_http_status(:not_found)
+
+      viewer = create(:user, :viewer, tenant: tenant)
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(viewer), params: { rating: "correct" }.to_json
+      expect(response).to have_http_status(:forbidden)
+
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin), params: { rating: "otra" }.to_json
+      expect(response).to have_http_status(:unprocessable_content)
+
+      # Quitar la calificación.
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin), params: { rating: "" }.to_json
+      expect(run.reload).to have_attributes(rating: nil, rating_note: nil, rated_by: nil)
+    end
+
+    it "la bandeja recibe la respuesta del asistente con su calificación" do
+      run = run_for(own_contact, rating: "partial")
+      get "/api/v1/whatsapp_messages", headers: auth_headers(admin), params: { contact_id: own_contact.id }
+      reply = json["data"].find { |m| m["id"] == run.reply_message_id.to_s }
+      expect(reply.dig("attributes", "ai_run")).to include("id" => run.id.to_s, "rating" => "partial")
+      question = json["data"].find { |m| m["id"] == run.trigger_message_id.to_s }
+      expect(question.dig("attributes", "ai_run")).to be_nil
+    end
+
+    it "cola: preguntas sin información y respuestas mal calificadas; al revisarlas salen" do
+      no_info = run_for(own_contact, status: "handoff", tool_calls: [
+        { name: "pasar_a_asesor", arguments: { tipo: "sin_informacion", motivo: "Pregunta por SST" } }
+      ])
+      bad = run_for(other_contact, rating: "incorrect", rating_note: "Dato errado")
+      run_for(other_contact, rating: "correct")
+
+      get "/api/v1/ai_agent/review", headers: auth_headers(manager)
+      expect(json["data"].map { |r| [ r["id"], r["reason"] ] }).to contain_exactly(
+        [ no_info.id.to_s, "sin_informacion" ], [ bad.id.to_s, "incorrect" ]
+      )
+      expect(json["data"].find { |r| r["id"] == no_info.id.to_s }).to include(
+        "question" => "¿Tienen módulo de SST?", "handoff_reason" => "Pregunta por SST"
+      )
+
+      post "/api/v1/ai_agent/runs/#{no_info.id}/review", headers: auth_headers(manager),
+                                                        params: { note: "Agregado SST a la información" }.to_json
+      expect(response).to have_http_status(:no_content)
+      get "/api/v1/ai_agent/review", headers: auth_headers(manager)
+      expect(json["data"].map { |r| r["id"] }).to eq([ bad.id.to_s ])
+
+      get "/api/v1/ai_agent/review", headers: auth_headers(consultant)
+      expect(response).to have_http_status(:forbidden)
+
+      get "/api/v1/ai_agent/activity", headers: auth_headers(manager)
+      expect(json.dig("meta", "metrics")).to include(
+        "ratings" => { "correct" => 1, "partial" => 0, "incorrect" => 1 }, "review_pending" => 1
+      )
+    end
   end
 
   describe "trazabilidad: versiones de las instrucciones (RFC §13 y §17)" do

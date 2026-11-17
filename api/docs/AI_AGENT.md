@@ -120,6 +120,19 @@ nuevos, autorizaciones de datos y bajas.
   cuando el paso lo decide él. El tipo aparece en la notificación, el recordatorio y la Actividad.
 - **Métricas**: pasos a asesor por tipo y tiempo de respuesta (mediana y percentil 90; meta del RFC: menos de 10 s).
 
+## Mejora continua: calificación y cola de revisión (RFC §17)
+
+- **Calificación del asesor:** en la bandeja de WhatsApp, cada mensaje del asistente trae ✓ correcta, − parcial y
+  ✗ incorrecta (parcial e incorrecta piden una nota opcional: qué debió responder). Califican admin, manager y el
+  consultor en los chats que ve; el visor solo lee. Volver a pulsar la misma quita la calificación.
+  `POST /ai_agent/runs/:id/rating { rating, note }`; queda en `ai_agent_runs.rating*` y en auditoría (`ai_agent.rate`).
+- **Cola «Por revisar»** (Ajustes → Asistente IA, admin/manager): pasos a asesor por `sin_informacion` y respuestas
+  calificadas parcial o incorrecta, de los últimos 90 días y sin revisar. Revisión semanal: agregar la respuesta a la
+  información del negocio o a las preguntas frecuentes (queda una versión nueva) y marcar «Revisada» con una nota
+  (`POST /ai_agent/runs/:id/review`, auditoría `ai_agent.review`). Si fue un error del asistente, sumarlo como caso en
+  `config/ai_agent/eval_cases.yml`.
+- **Métricas:** Actividad muestra el % de respuestas correctas según los asesores y cuántas quedan por revisar.
+
 ## Topes de costo (RFC §13 y §16)
 
 En Ajustes → Asistente IA (`AiAgent::Budget`; 0 = sin tope):

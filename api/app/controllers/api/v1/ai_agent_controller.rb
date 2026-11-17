@@ -11,6 +11,10 @@ module Api
     #   GET   /api/v1/ai_agent/activity  últimas respuestas, consumo y métricas del piloto (admin/manager)
     #   GET   /api/v1/ai_agent/versions      historial de cambios de las instrucciones (admin/manager)
     #   GET   /api/v1/ai_agent/versions/:id  contenido de una versión (admin/manager)
+    #   GET   /api/v1/ai_agent/review               cola de revisión semanal (admin/manager)
+    #   POST  /api/v1/ai_agent/runs/:id/rating      { rating, note } calificar una respuesta
+    #                                               (admin/manager; consultor en sus chats)
+    #   POST  /api/v1/ai_agent/runs/:id/review      { note } marcar revisada (admin/manager)
     #   POST  /api/v1/ai_agent/chats     pausar / reanudar el asistente en todos los chats (admin)
     #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google (admin)
     #   GET   /api/v1/ai_agent/appointments             próximas citas (admin/manager)
@@ -76,6 +80,42 @@ module Api
         authorize :ai_agent, :show?
         v = current_tenant.ai_agent_config_versions.find(params[:id])
         render json: { data: version_json(v).merge(content: v.content) }
+      end
+
+      # Calificación del asesor (RFC-001 v2 §17). rating vacío = quitarla.
+      def rate_run
+        authorize :ai_agent, :rate?
+        run = current_tenant.ai_agent_runs.find(params[:id])
+        raise ActiveRecord::RecordNotFound unless policy_scope(Contact).exists?(id: run.contact_id)
+
+        rating = params[:rating].presence
+        run.update!(rating: rating, rating_note: (params[:note].to_s.strip.truncate(1000).presence if rating),
+                    rated_by: (current_user if rating), rated_at: (Time.current if rating))
+        AuditLogger.record!(tenant: current_tenant, user: current_user, action: "ai_agent.rate",
+                            entity_type: "AiAgentRun", entity_id: run.id, metadata: { rating: rating },
+                            ip_address: request.remote_ip, user_agent: request.user_agent)
+        render json: { data: { id: run.id.to_s, rating: run.rating, rating_note: run.rating_note } }
+      rescue ActiveRecord::RecordInvalid
+        render json: { error: "invalid", message: "Calificación inválida." }, status: :unprocessable_content
+      end
+
+      def review
+        authorize :ai_agent, :review?
+        runs = current_tenant.ai_agent_runs.review_queue.where(created_at: 90.days.ago..).recent
+                             .includes(:contact, :trigger_message, :reply_message, :rated_by).limit(200)
+        render json: { data: runs.map { |r| review_json(r) } }
+      end
+
+      # Revisada: se amplió la información del asistente o no hacía falta.
+      def review_run
+        authorize :ai_agent, :review?
+        run = current_tenant.ai_agent_runs.find(params[:id])
+        run.update!(reviewed_at: Time.current, reviewed_by: current_user,
+                    review_note: params[:note].to_s.strip.truncate(1000).presence)
+        AuditLogger.record!(tenant: current_tenant, user: current_user, action: "ai_agent.review",
+                            entity_type: "AiAgentRun", entity_id: run.id,
+                            ip_address: request.remote_ip, user_agent: request.user_agent)
+        head :no_content
       end
 
       def calendar_test
@@ -193,6 +233,16 @@ module Api
           input_tokens: run.input_tokens, output_tokens: run.output_tokens,
           config_version: run.config_version&.number, code_version: run.code_version,
           latency_ms: run.latency_ms, model_ms: run.model_ms, handoff_type: run.handoff_type
+        }
+      end
+
+      def review_json(run)
+        {
+          id: run.id.to_s, created_at: run.created_at, reason: run.review_reason,
+          contact_id: run.contact_id.to_s, contact_name: run.contact&.display_name,
+          question: run.trigger_message&.body, reply: run.reply_message&.body,
+          rating: run.rating, rating_note: run.rating_note, rated_by_name: run.rated_by&.name,
+          handoff_reason: run.tool_calls.reverse.find { |c| c["name"] == "pasar_a_asesor" }&.dig("arguments", "motivo")
         }
       end
 

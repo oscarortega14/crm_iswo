@@ -23,7 +23,7 @@ module Api
                   policy_scope(WhatsappMessage)
                 end
 
-        render_collection(scope.recent, with: WhatsappMessageSerializer)
+        render_collection(scope.recent.includes(:ai_agent_reply_run), with: WhatsappMessageSerializer)
       end
 
       def show

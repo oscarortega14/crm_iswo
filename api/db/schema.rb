@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_17_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_17_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -59,7 +59,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_120000) do
     t.string "model"
     t.integer "model_ms", comment: "Tiempo esperando a OpenAI"
     t.integer "output_tokens", default: 0, null: false
+    t.datetime "rated_at"
+    t.bigint "rated_by_id"
+    t.string "rating", comment: "correct | partial | incorrect (calificación del asesor)"
+    t.text "rating_note"
     t.bigint "reply_message_id"
+    t.text "review_note"
+    t.datetime "reviewed_at", comment: "Revisado en la cola semanal (información ampliada o descartado)"
+    t.bigint "reviewed_by_id"
     t.string "status", null: false, comment: "replied | handoff | skipped | error"
     t.bigint "tenant_id", null: false
     t.jsonb "tool_calls", default: [], null: false, comment: "[{name, arguments, result}]"
@@ -68,7 +75,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_120000) do
     t.index ["config_version_id"], name: "index_ai_agent_runs_on_config_version_id"
     t.index ["contact_id", "created_at"], name: "index_ai_agent_runs_on_contact_id_and_created_at"
     t.index ["contact_id"], name: "index_ai_agent_runs_on_contact_id"
+    t.index ["rated_by_id"], name: "index_ai_agent_runs_on_rated_by_id"
     t.index ["reply_message_id"], name: "index_ai_agent_runs_on_reply_message_id"
+    t.index ["reviewed_by_id"], name: "index_ai_agent_runs_on_reviewed_by_id"
     t.index ["tenant_id", "created_at"], name: "index_ai_agent_runs_on_tenant_id_and_created_at"
     t.index ["tenant_id"], name: "index_ai_agent_runs_on_tenant_id"
     t.index ["trigger_message_id"], name: "index_ai_agent_runs_on_trigger_message_id"
@@ -826,6 +835,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_120000) do
   add_foreign_key "ai_agent_runs", "ai_agent_config_versions", column: "config_version_id", on_delete: :nullify
   add_foreign_key "ai_agent_runs", "contacts"
   add_foreign_key "ai_agent_runs", "tenants"
+  add_foreign_key "ai_agent_runs", "users", column: "rated_by_id", on_delete: :nullify
+  add_foreign_key "ai_agent_runs", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "ai_agent_runs", "whatsapp_messages", column: "reply_message_id", on_delete: :nullify
   add_foreign_key "ai_agent_runs", "whatsapp_messages", column: "trigger_message_id", on_delete: :nullify
   add_foreign_key "appointments", "contacts"

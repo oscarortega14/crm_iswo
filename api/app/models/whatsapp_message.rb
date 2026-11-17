@@ -23,6 +23,9 @@ class WhatsappMessage < ApplicationRecord
   belongs_to :opportunity, optional: true
   belongs_to :contact, optional: true
   has_one :whatsapp_campaign_recipient, inverse_of: :whatsapp_message
+  # Respuesta del asistente IA que generó este mensaje (calificación del asesor).
+  has_one :ai_agent_reply_run, class_name: "AiAgentRun", foreign_key: :reply_message_id,
+                               inverse_of: :reply_message, dependent: :nullify
 
   validates :direction,   inclusion: { in: DIRECTIONS }
   validates :provider,    inclusion: { in: PROVIDERS }

@@ -13,6 +13,8 @@ module AiAgent
   #   consents       — autorizaciones de datos (Ley 1581) que registró
   #   opt_outs       — bajas de WhatsApp que registró
   #   handoffs_by_type — pasos a asesor por tipo (Tools::HANDOFF_TYPES, §9)
+  #   ratings        — calificaciones de los asesores (correct/partial/incorrect)
+  #   review_pending — preguntas sin respuesta y respuestas mal calificadas sin revisar (§17)
   #   response_time  — mediana y percentil 90 (ms) desde que llega el mensaje
   #                    hasta que sale la respuesta (§13: menos de 10 s)
   # ==========================================================================
@@ -31,6 +33,8 @@ module AiAgent
         handoffs: runs.where(status: "handoff").count,
         handoffs_by_type: handoffs_by_type,
         response_time: response_time,
+        ratings: AiAgentRun::RATINGS.index_with { |r| runs.where(rating: r).count },
+        review_pending: @tenant.ai_agent_runs.review_queue.where(created_at: 90.days.ago..).count,
         referrals: referrals,
         consents: @tenant.contacts.where(data_consent_source: "ai_agent", data_consent_at: @since..).count,
         opt_outs: @tenant.contacts.where(whatsapp_opt_out_source: "ai_agent", whatsapp_opt_out_at: @since..).count

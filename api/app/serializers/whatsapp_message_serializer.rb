@@ -21,6 +21,12 @@ class WhatsappMessageSerializer < ApplicationSerializer
 
   attribute :raw_payload, if: ->(_r, params) { params && params[:include_raw] }
 
+  # Mensaje del asistente IA: su respuesta y la calificación del asesor (§17).
+  attribute :ai_run do |m|
+    run = m.automated && m.direction == "out" ? m.ai_agent_reply_run : nil
+    run && { id: run.id.to_s, rating: run.rating, rating_note: run.rating_note }
+  end
+
   belongs_to :contact,     serializer: :contact
   belongs_to :opportunity, serializer: :opportunity
 end

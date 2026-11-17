@@ -15,4 +15,8 @@ class AiAgentPolicy < ApplicationPolicy
   # Agenda: ver próximas citas y cancelarlas (admin/manager); probar conexión (admin).
   def appointments?      = manager_or_admin?
   def cancel_appointment? = manager_or_admin?
+  # Mejora continua (§17): calificar respuestas del asistente (el consultor, en
+  # los chats que ve) y revisar la cola semanal (admin/manager).
+  def rate?   = admin? || manager? || consultant?
+  def review? = manager_or_admin?
 end
