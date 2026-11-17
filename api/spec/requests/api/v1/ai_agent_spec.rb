@@ -83,8 +83,10 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     b = create(:contact, tenant: tenant, whatsapp_opt_out_at: 2.days.ago, whatsapp_opt_out_source: "ai_agent")
     old = create(:contact, tenant: tenant, data_consent_at: 40.days.ago, data_consent_source: "ai_agent")
     AiAgentRun.create!(tenant: tenant, contact: a, status: "replied")
-    AiAgentRun.create!(tenant: tenant, contact: a, status: "handoff")
-    AiAgentRun.create!(tenant: tenant, contact: b, status: "replied", tool_calls: [
+    AiAgentRun.create!(tenant: tenant, contact: a, status: "handoff", latency_ms: 9000, tool_calls: [
+      { name: "pasar_a_asesor", arguments: { tipo: "compra_o_cotizacion", motivo: "Pide precio" }, result: "ok" }
+    ])
+    AiAgentRun.create!(tenant: tenant, contact: b, status: "replied", latency_ms: 11_000, tool_calls: [
       { name: "registrar_referido", arguments: {}, result: "Recomendación registrada: Ana. Un asesor lo contactará" },
       { name: "registrar_referido", arguments: {}, result: "Luis ya está en el CRM; un asesor le dará seguimiento." }
     ])
@@ -102,8 +104,50 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     get "/api/v1/ai_agent/activity", headers: auth_headers(manager)
     expect(json.dig("meta", "metrics")).to eq(
       "conversations" => 2, "leads" => { "cold" => 0, "warm" => 0, "hot" => 1 }, "demos" => 2,
-      "demos_completed" => 1, "handoffs" => 1, "referrals" => 1, "consents" => 1, "opt_outs" => 1
+      "demos_completed" => 1, "handoffs" => 1, "referrals" => 1, "consents" => 1, "opt_outs" => 1,
+      "handoffs_by_type" => { "compra_o_cotizacion" => 1 },
+      "response_time" => { "median_ms" => 10_000, "p90_ms" => 10_800, "samples" => 2 }
     )
+  end
+
+  describe "trazabilidad: versiones de las instrucciones (RFC §13 y §17)" do
+    it "cada cambio de instrucciones crea una versión con quién, cuándo, campos y motivo" do
+      patch "/api/v1/ai_agent", headers: auth_headers(admin),
+            params: { ai_agent: { business_info: "ISO 9001" }, change_reason: "Primera carga" }.to_json
+      patch "/api/v1/ai_agent", headers: auth_headers(admin),
+            params: { ai_agent: { business_info: "ISO 9001 y 14001", tone: "Formal" },
+                      change_reason: "Agrega ISO 14001" }.to_json
+      # Sin cambios en las instrucciones (solo encender): no hay versión nueva.
+      patch "/api/v1/ai_agent", headers: auth_headers(admin), params: { ai_agent: { enabled: true } }.to_json
+
+      get "/api/v1/ai_agent/versions", headers: auth_headers(manager)
+      expect(response).to have_http_status(:ok)
+      expect(json["data"].map { |v| v["number"] }).to eq([ 2, 1 ])
+      expect(json["data"].first).to include("user_name" => admin.name, "reason" => "Agrega ISO 14001",
+                                            "changed_fields" => %w[business_info tone])
+
+      get "/api/v1/ai_agent/versions/#{json['data'].first['id']}", headers: auth_headers(manager)
+      expect(json.dig("data", "content")).to include("business_info" => "ISO 9001 y 14001", "tone" => "Formal",
+                                                     "consent_required" => true)
+      expect(AuditEvent.where(action: "ai_agent.update").last.metadata).to include("config_version" => 2)
+    end
+
+    it "consultor no ve el historial" do
+      get "/api/v1/ai_agent/versions", headers: auth_headers(consultant)
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "la actividad muestra versión, tiempos y tipo de paso a asesor" do
+      contact = create(:contact, tenant: tenant)
+      version = AiAgentConfigVersion.record!(tenant)
+      AiAgentRun.create!(tenant: tenant, contact: contact, status: "handoff", config_version: version,
+                         code_version: "abc123", latency_ms: 9500, model_ms: 1200,
+                         tool_calls: [ { name: "pasar_a_asesor", arguments: { tipo: "inventado", motivo: "x" } } ])
+
+      get "/api/v1/ai_agent/activity", headers: auth_headers(manager)
+      expect(json["data"].first).to include("config_version" => 1, "code_version" => "abc123", "latency_ms" => 9500,
+                                            "model_ms" => 1200, "handoff_type" => "otro")
+    end
   end
 
   describe "activación y pausas en bloque" do

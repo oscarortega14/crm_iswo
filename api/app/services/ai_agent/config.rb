@@ -233,6 +233,12 @@ module AiAgent
       rem
     end
 
+    # Lo que cambia las respuestas del asistente: textos efectivos (con los
+    # valores por defecto) y si pide autorización. Base de AiAgentConfigVersion.
+    def version_content
+      TEXT_FIELDS.index_with { |field| public_send(field) }.merge("consent_required" => consent_required?)
+    end
+
     def as_json(*)
       {
         "enabled" => enabled?, "active" => active?, "assistant_name" => assistant_name,

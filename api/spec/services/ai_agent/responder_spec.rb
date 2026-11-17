@@ -121,9 +121,56 @@ RSpec.describe AiAgent::Responder do
     expect(result.run.reply_message.body).to eq(described_class::HANDOFF_FALLBACK)
     expect(contact.reload.whatsapp_automation_paused?).to be(true)
     expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
+    # Sin tipo (o uno inventado) queda como «otro».
+    expect(result.run.handoff_type).to eq("otro")
 
     # el siguiente mensaje ya no lo contesta el asistente
     expect(described_class.call(message: inbound("¿hola?"), client: FakeOpenaiClient.new).status).to eq("skipped")
+  end
+
+  describe "trazabilidad (RFC §13)" do
+    it "cada respuesta guarda la versión de las instrucciones, la del código y cuánto tardó" do
+      msg = inbound("¿Qué hacen?")
+      msg.update_columns(created_at: 9.seconds.ago)
+
+      run = described_class.call(message: msg, client: FakeOpenaiClient.new({ content: "Certificamos ISO 9001." })).run
+
+      expect(run.config_version).to have_attributes(number: 1, reason: "Versión inicial")
+      expect(run.code_version).to eq(AiAgent::CodeVersion.current).and match(/\A\h{12}\z/)
+      expect(run.latency_ms).to be_between(9000, 15_000)
+      expect(run.model_ms).to be >= 0
+
+      # Cambian las instrucciones por fuera de la pantalla: la siguiente respuesta crea la versión 2.
+      tenant.ai_agent_config.update!(tone: "Formal")
+      run = described_class.call(message: inbound("¿Y la 14001?"), client: FakeOpenaiClient.new({ content: "Sí." })).run
+      expect(run.config_version).to have_attributes(number: 2, changed_fields: [ "tone" ], user: nil)
+    end
+
+    it "el tipo de paso a asesor queda en el registro, en la notificación y en el recordatorio" do
+      msg = inbound("Quiero la cotización formal")
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "pasar_a_asesor", arguments: { tipo: "compra_o_cotizacion", motivo: "Pide cotización" } } ] },
+        { content: "Una persona del equipo te responderá pronto." }
+      )
+
+      run = described_class.call(message: msg, client: client).run
+
+      expect(run.handoff_type).to eq("compra_o_cotizacion")
+      expect(Notification.find_by(kind: "ai_agent_handoff").body).to include("(Compra o cotización) Pide cotización")
+      expect(opportunity.reminders.last.message).to include("(Compra o cotización)")
+    end
+
+    it "los pasos que decide el sistema llevan su tipo: promesa y falla de OpenAI" do
+      run = described_class.call(message: inbound("¿Me envían el brochure?"),
+                                 client: FakeOpenaiClient.new({ content: "Un asesor te enviará el brochure." })).run
+      expect(run.handoff_type).to eq("promesa")
+
+      contact.update_columns(whatsapp_automation_paused_at: nil)
+      failing = FakeOpenaiClient.new
+      allow(failing).to receive(:chat).and_raise(AiAgent::OpenaiClient::Error, "timeout")
+      run = described_class.call(message: inbound("hola"), client: failing).run
+      expect(run).to have_attributes(status: "error", handoff_type: "falla_ia")
+    end
   end
 
   it "no responde: asistente apagado, chat en pausa, opt-out o ráfaga (solo al último)" do
@@ -233,6 +280,7 @@ RSpec.describe AiAgent::Responder do
 
       second = described_class.call(message: media("audio"), client: client)
       expect(second.status).to eq("handoff")
+      expect(second.run.handoff_type).to eq("multimedia")
       expect(contact.reload.whatsapp_automation_paused?).to be(true)
       expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
     end

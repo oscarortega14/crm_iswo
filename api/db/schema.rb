@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_23_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_17_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -35,12 +35,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_23_120000) do
     t.index ["tenant_id"], name: "index_ad_integrations_on_tenant_id"
   end
 
+  create_table "ai_agent_config_versions", force: :cascade do |t|
+    t.jsonb "changed_fields", default: [], null: false
+    t.jsonb "content", default: {}, null: false, comment: "Instrucciones vigentes (AiAgent::Config#version_content)"
+    t.datetime "created_at", null: false
+    t.integer "number", null: false
+    t.string "reason", limit: 300
+    t.bigint "tenant_id", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "user_id"
+    t.index ["tenant_id", "number"], name: "index_ai_agent_config_versions_on_tenant_id_and_number", unique: true
+    t.index ["user_id"], name: "index_ai_agent_config_versions_on_user_id"
+  end
+
   create_table "ai_agent_runs", force: :cascade do |t|
+    t.string "code_version", limit: 16
+    t.bigint "config_version_id"
     t.bigint "contact_id", null: false
     t.datetime "created_at", null: false
     t.text "error"
     t.integer "input_tokens", default: 0, null: false
+    t.integer "latency_ms", comment: "Desde que llegó el mensaje del cliente hasta que se envió la respuesta"
     t.string "model"
+    t.integer "model_ms", comment: "Tiempo esperando a OpenAI"
     t.integer "output_tokens", default: 0, null: false
     t.bigint "reply_message_id"
     t.string "status", null: false, comment: "replied | handoff | skipped | error"
@@ -48,6 +65,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_23_120000) do
     t.jsonb "tool_calls", default: [], null: false, comment: "[{name, arguments, result}]"
     t.bigint "trigger_message_id"
     t.datetime "updated_at", null: false
+    t.index ["config_version_id"], name: "index_ai_agent_runs_on_config_version_id"
     t.index ["contact_id", "created_at"], name: "index_ai_agent_runs_on_contact_id_and_created_at"
     t.index ["contact_id"], name: "index_ai_agent_runs_on_contact_id"
     t.index ["reply_message_id"], name: "index_ai_agent_runs_on_reply_message_id"
@@ -803,6 +821,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_23_120000) do
   end
 
   add_foreign_key "ad_integrations", "tenants"
+  add_foreign_key "ai_agent_config_versions", "tenants"
+  add_foreign_key "ai_agent_config_versions", "users", on_delete: :nullify
+  add_foreign_key "ai_agent_runs", "ai_agent_config_versions", column: "config_version_id", on_delete: :nullify
   add_foreign_key "ai_agent_runs", "contacts"
   add_foreign_key "ai_agent_runs", "tenants"
   add_foreign_key "ai_agent_runs", "whatsapp_messages", column: "reply_message_id", on_delete: :nullify

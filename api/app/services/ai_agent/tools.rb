@@ -20,6 +20,28 @@ module AiAgent
       "empresa" => :company_name, "cargo" => :job_title, "ciudad" => :city
     }.freeze
 
+    # Por qué pasó a un asesor (RFC-001 v2 del asistente §9): los primeros los
+    # elige el modelo; los últimos los pone el sistema.
+    HANDOFF_TYPES = {
+      "pidio_asesor" => "Pidió una persona",
+      "compra_o_cotizacion" => "Compra o cotización",
+      "molesto" => "Cliente molesto",
+      "sin_informacion" => "Sin información",
+      "agenda" => "Agendar",
+      "datos_personales" => "Datos personales",
+      "otro" => "Otro",
+      "promesa" => "Prometió un asesor",
+      "multimedia" => "Audio o archivo",
+      "falla_ia" => "Falla del asistente"
+    }.freeze
+    MODEL_HANDOFF_TYPES = %w[pidio_asesor compra_o_cotizacion molesto sin_informacion agenda datos_personales
+                             otro].freeze
+
+    # Tipo conocido o «otro» (el modelo puede inventar uno).
+    def self.handoff_type(value)
+      HANDOFF_TYPES.key?(value.to_s) ? value.to_s : "otro"
+    end
+
     DEFINITIONS = [
       {
         type: "function",
@@ -64,9 +86,15 @@ module AiAgent
           parameters: {
             type: "object",
             properties: {
+              tipo: { type: "string", enum: MODEL_HANDOFF_TYPES,
+                      description: "pidio_asesor = pidió hablar con una persona; compra_o_cotizacion = quiere " \
+                                   "comprar o pide cotización, descuento o condiciones; molesto = está molesto; " \
+                                   "sin_informacion = preguntó algo que no está en la información del negocio; " \
+                                   "agenda = quiere agendar y tú no puedes; datos_personales = pide borrar sus " \
+                                   "datos o retira la autorización; otro = cualquier otro motivo" },
               motivo: { type: "string", description: "Por qué se pasa a un asesor, en una frase" }
             },
-            required: %w[motivo]
+            required: %w[tipo motivo]
           }
         }
       },
@@ -305,11 +333,12 @@ module AiAgent
       return "Conversación pasada a un asesor (prueba)" if @dry_run
 
       @contact.update_columns(whatsapp_automation_paused_at: Time.current, updated_at: Time.current)
-      create_handoff_reminder(args["motivo"])
+      reason = "(#{HANDOFF_TYPES[self.class.handoff_type(args['tipo'])]}) #{args['motivo']}"
+      create_handoff_reminder(reason)
       notify_team(
         kind: "ai_agent_handoff",
         title: "#{@contact.display_name} necesita un asesor",
-        body: "El asistente IA pasó la conversación: #{args['motivo'].to_s.truncate(160)}"
+        body: "El asistente IA pasó la conversación: #{reason.truncate(160)}"
       )
       "Conversación pasada a un asesor. Dile que una persona del equipo le responderá pronto y despídete, sin " \
         "preguntas ni ofrecer más ayuda: no vuelvas a responder en este chat."

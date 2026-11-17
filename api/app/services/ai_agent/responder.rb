@@ -85,6 +85,7 @@ module AiAgent
       @tenant = tenant
       @config = tenant.ai_agent_config
       @client = client
+      @model_seconds = 0.0
     end
 
     def respond_to(message)
@@ -181,9 +182,9 @@ module AiAgent
     def reply_to_media(message, contact, opportunity, tools)
       kind = message.inbound_media_kind
       if media_notice_sent_recently?(contact)
-        tools.call("pasar_a_asesor", { "motivo" => "Envió #{kind} y el asistente solo lee texto" })
+        handoff = system_handoff(tools, "multimedia", "Envió #{kind} y el asistente solo lee texto")
         sent = deliver(message, contact, opportunity, HANDOFF_FALLBACK)
-        return finish(contact, message, "handoff", [ media_call(kind) ], {}, reply_message: sent)
+        return finish(contact, message, "handoff", [ media_call(kind), handoff ], {}, reply_message: sent)
       end
 
       sent = deliver(message, contact, opportunity, MEDIA_REPLIES.fetch(kind, MEDIA_DEFAULT_REPLY))
@@ -191,6 +192,14 @@ module AiAgent
     end
 
     def media_call(kind) = { "name" => MEDIA_NOTICE, "arguments" => { "tipo" => kind } }
+
+    # Paso a asesor que decide el sistema, no el modelo; queda en el registro
+    # con su tipo (AiAgentRun#handoff_type).
+    def system_handoff(tools, type, reason)
+      arguments = { "tipo" => type, "motivo" => reason }
+      { "name" => "pasar_a_asesor", "arguments" => arguments, "result" => tools.call("pasar_a_asesor", arguments),
+        "automatic" => true }
+    end
 
     def media_notice_sent_recently?(contact)
       contact.ai_agent_runs.where(created_at: 1.hour.ago.., status: "replied")
@@ -203,13 +212,13 @@ module AiAgent
     def fail_over(message, contact, opportunity, tools, error)
       alert_admins(error.message)
       tools ||= Tools.new(contact: contact, opportunity: opportunity, scheduler: nil)
-      tools.call("pasar_a_asesor", { "motivo" => "El asistente IA no pudo responder (#{error.message.truncate(80)})" })
+      handoff = system_handoff(tools, "falla_ia", "El asistente IA no pudo responder (#{error.message.truncate(80)})")
       sent = begin
         deliver(message, contact, opportunity, HANDOFF_FALLBACK)
       rescue DeliveryError
         nil
       end
-      finish(contact, message, "error", [], {}, reply_message: sent, error: error.message)
+      finish(contact, message, "error", [ handoff ], {}, reply_message: sent, error: error.message)
     end
 
     def alert_admins(detail)
@@ -231,7 +240,7 @@ module AiAgent
       calls = []
       usage = { input: 0, output: 0, model: nil }
       MAX_ROUNDS.times do
-        response = @client.chat(messages: messages, tools: tools.definitions)
+        response = timed { @client.chat(messages: messages, tools: tools.definitions) }
         usage[:input] += response.input_tokens
         usage[:output] += response.output_tokens
         usage[:model] = response.model
@@ -248,10 +257,18 @@ module AiAgent
         end
       end
       # Se agotaron las rondas pidiendo herramientas: una última sin herramientas.
-      response = @client.chat(messages: messages)
+      response = timed { @client.chat(messages: messages) }
       usage[:input] += response.input_tokens
       usage[:output] += response.output_tokens
       [ response.content.to_s.strip, calls, usage ]
+    end
+
+    # Suma el tiempo esperando a OpenAI (AiAgentRun#model_ms).
+    def timed
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      yield
+    ensure
+      @model_seconds += Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
     end
 
     def system_message(contact, opportunity, chat)
@@ -458,9 +475,7 @@ module AiAgent
       sentence = advisor_promise(contact, reply, calls)
       return unless sentence
 
-      arguments = { "motivo" => "El asistente le dijo al cliente: #{sentence.truncate(120)}" }
-      result = tools.call("pasar_a_asesor", arguments)
-      calls << { "name" => "pasar_a_asesor", "arguments" => arguments, "result" => result, "automatic" => true }
+      calls << system_handoff(tools, "promesa", "El asistente le dijo al cliente: #{sentence.truncate(120)}")
     end
 
     def advisor_promise(contact, reply, calls)
@@ -550,13 +565,33 @@ module AiAgent
       result.message
     end
 
+    # Trazabilidad (RFC-001 v2 del asistente §13): con qué instrucciones y qué
+    # código respondió, y cuánto tardó desde que llegó el mensaje del cliente
+    # (incluye la espera por ráfagas) hasta que salió la respuesta.
     def finish(contact, message, status, calls, usage, reply_message: nil, error: nil)
       run = @tenant.ai_agent_runs.create!(
         contact: contact, trigger_message: message, reply_message: reply_message, status: status,
         model: usage[:model], input_tokens: usage[:input].to_i, output_tokens: usage[:output].to_i,
-        tool_calls: calls, error: error&.truncate(500)
+        tool_calls: calls, error: error&.truncate(500),
+        config_version: (current_config_version unless status == "skipped"),
+        code_version: CodeVersion.current, latency_ms: latency_ms(message, reply_message),
+        model_ms: ((@model_seconds * 1000).round if usage[:model])
       )
       Result.new(status: status, reply: reply_message&.body, tool_calls: calls, run: run)
+    end
+
+    # La trazabilidad nunca deja una respuesta sin registrar.
+    def current_config_version
+      @current_config_version ||= AiAgentConfigVersion.record!(@tenant)
+    rescue StandardError => e
+      Rails.logger.warn("[AiAgent::Responder] versión de la configuración: #{e.class}: #{e.message}")
+      nil
+    end
+
+    def latency_ms(message, reply_message)
+      return nil unless message&.created_at && reply_message&.created_at
+
+      ((reply_message.created_at - message.created_at) * 1000).round
     end
 
     def log_skip(contact, message, reason)

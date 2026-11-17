@@ -211,6 +211,8 @@ Rails.application.routes.draw do
       resource :ai_agent, only: %i[show update], controller: "ai_agent" do
         post :test
         get  :activity
+        get  :versions
+        get  "versions/:id", action: :version, as: :version
         post :chats # { paused: true|false } — pausar / reanudar en todos los chats
         post :calendar_test
         get  :appointments

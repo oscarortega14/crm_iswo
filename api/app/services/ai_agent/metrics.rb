@@ -12,6 +12,9 @@ module AiAgent
   #   referrals      — recomendados nuevos que registró
   #   consents       — autorizaciones de datos (Ley 1581) que registró
   #   opt_outs       — bajas de WhatsApp que registró
+  #   handoffs_by_type — pasos a asesor por tipo (Tools::HANDOFF_TYPES, §9)
+  #   response_time  — mediana y percentil 90 (ms) desde que llega el mensaje
+  #                    hasta que sale la respuesta (§13: menos de 10 s)
   # ==========================================================================
   class Metrics
     def initialize(tenant, since: 30.days.ago)
@@ -26,6 +29,8 @@ module AiAgent
         demos: demos.count,
         demos_completed: demos.status_completed.count,
         handoffs: runs.where(status: "handoff").count,
+        handoffs_by_type: handoffs_by_type,
+        response_time: response_time,
         referrals: referrals,
         consents: @tenant.contacts.where(data_consent_source: "ai_agent", data_consent_at: @since..).count,
         opt_outs: @tenant.contacts.where(whatsapp_opt_out_source: "ai_agent", whatsapp_opt_out_at: @since..).count
@@ -41,6 +46,18 @@ module AiAgent
                           .where("changes_data ->> 'source' = ?", "ai_agent").select(:opportunity_id)
       counts = @tenant.opportunities.kept.where(id: classified).group(:temperature).count
       Tools::TEMPERATURES.index_with { |t| counts[t].to_i }
+    end
+
+    def handoffs_by_type
+      runs.where("tool_calls @> ?", [ { name: "pasar_a_asesor" } ].to_json).filter_map(&:handoff_type).tally
+    end
+
+    def response_time
+      median, p90 = runs.where.not(latency_ms: nil).pick(
+        Arel.sql("percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms)"),
+        Arel.sql("percentile_cont(0.9) WITHIN GROUP (ORDER BY latency_ms)")
+      )
+      { median_ms: median&.round, p90_ms: p90&.round, samples: runs.where.not(latency_ms: nil).count }
     end
 
     def demos = @tenant.appointments.where(source: "ai_agent", created_at: @since..)

@@ -94,6 +94,25 @@ En la tarjeta **Actividad** (últimos 30 días, solo lo que hizo el asistente; `
 conversaciones, leads calificados por temperatura, demos agendadas y realizadas, pasadas a asesor, referidos
 nuevos, autorizaciones de datos y bajas.
 
+## Trazabilidad (RFC-001 v2 del asistente §13 y §17)
+
+- **Versiones de las instrucciones** (`ai_agent_config_versions`): cada vez que se guardan cambios en los textos
+  del asistente (información del negocio, preguntas frecuentes, tono, proceso comercial, calificación, reglas de
+  paso a asesor, aviso de autorización) o en «Pedir autorización», queda una versión numerada con quién, cuándo,
+  qué campos cambiaron y el motivo (campo opcional al guardar). Encender, apagar, el piloto, la agenda y los
+  recordatorios no crean versión. Si el contenido cambia por fuera de la pantalla, la siguiente respuesta crea la
+  versión sin responsable. Historial en Ajustes → Asistente IA (`GET /ai_agent/versions`).
+- **Cada respuesta** (`ai_agent_runs`) guarda:
+  - `config_version_id`: con qué versión de las instrucciones respondió;
+  - `code_version`: huella del código del asistente (`AiAgent::CodeVersion`, cambia con cada despliegue que
+    toque `app/services/ai_agent`);
+  - `latency_ms`: desde que llegó el mensaje del cliente hasta que salió la respuesta (incluye la espera de 8 s
+    por ráfagas); `model_ms`: tiempo esperando a OpenAI.
+- **Tipo de paso a asesor**: `pasar_a_asesor` exige `tipo` (`pidio_asesor`, `compra_o_cotizacion`, `molesto`,
+  `sin_informacion`, `agenda`, `datos_personales`, `otro`). El sistema pone `promesa`, `multimedia` o `falla_ia`
+  cuando el paso lo decide él. El tipo aparece en la notificación, el recordatorio y la Actividad.
+- **Métricas**: pasos a asesor por tipo y tiempo de respuesta (mediana y percentil 90; meta del RFC: menos de 10 s).
+
 ## Seguridad de los webhooks
 
 Un webhook rechazado (firma de Meta o SES inválida o ausente, clave de Google Ads incorrecta, secreto sin

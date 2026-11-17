@@ -9,6 +9,8 @@ module Api
     #   PATCH /api/v1/ai_agent           guardar / activar (admin)
     #   POST  /api/v1/ai_agent/test      probar con una conversación simulada (admin)
     #   GET   /api/v1/ai_agent/activity  últimas respuestas, consumo y métricas del piloto (admin/manager)
+    #   GET   /api/v1/ai_agent/versions      historial de cambios de las instrucciones (admin/manager)
+    #   GET   /api/v1/ai_agent/versions/:id  contenido de una versión (admin/manager)
     #   POST  /api/v1/ai_agent/chats     pausar / reanudar el asistente en todos los chats (admin)
     #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google (admin)
     #   GET   /api/v1/ai_agent/appointments             próximas citas (admin/manager)
@@ -40,9 +42,11 @@ module Api
           paused = config.set_paused!(config.human_chats, paused: true)
         end
         @agent_config = nil
+        version = AiAgentConfigVersion.record!(current_tenant, user: current_user, reason: params[:change_reason])
         AuditLogger.record!(tenant: current_tenant, user: current_user, action: "ai_agent.update",
                             entity_type: "Tenant", entity_id: current_tenant.id,
-                            metadata: { enabled: agent_config.enabled?, fields: attrs.keys, paused_chats: paused },
+                            metadata: { enabled: agent_config.enabled?, fields: attrs.keys, paused_chats: paused,
+                                        config_version: version.number },
                             ip_address: request.remote_ip, user_agent: request.user_agent)
         render json: { data: current_tenant.reload.ai_agent_config.as_json, meta: { paused_now: paused } }
       rescue ArgumentError => e
@@ -59,6 +63,18 @@ module Api
                             entity_type: "Tenant", entity_id: current_tenant.id, metadata: { chats: count },
                             ip_address: request.remote_ip, user_agent: request.user_agent)
         render json: { data: agent_config.as_json, meta: { changed: count } }
+      end
+
+      def versions
+        authorize :ai_agent, :show?
+        list = current_tenant.ai_agent_config_versions.recent.includes(:user).limit(100)
+        render json: { data: list.map { |v| version_json(v) } }
+      end
+
+      def version
+        authorize :ai_agent, :show?
+        v = current_tenant.ai_agent_config_versions.find(params[:id])
+        render json: { data: version_json(v).merge(content: v.content) }
       end
 
       def calendar_test
@@ -133,7 +149,7 @@ module Api
 
       def activity
         authorize :ai_agent, :activity?
-        runs = current_tenant.ai_agent_runs.recent.includes(:contact, :reply_message).limit(50)
+        runs = current_tenant.ai_agent_runs.recent.includes(:contact, :reply_message, :config_version).limit(50)
         since = 30.days.ago
         totals = current_tenant.ai_agent_runs.where(created_at: since..)
         render json: {
@@ -172,7 +188,16 @@ module Api
           id: run.id.to_s, status: run.status, created_at: run.created_at,
           contact_id: run.contact_id.to_s, contact_name: run.contact&.display_name,
           reply: run.reply_message&.body, tool_calls: run.tool_calls, error: run.error,
-          input_tokens: run.input_tokens, output_tokens: run.output_tokens
+          input_tokens: run.input_tokens, output_tokens: run.output_tokens,
+          config_version: run.config_version&.number, code_version: run.code_version,
+          latency_ms: run.latency_ms, model_ms: run.model_ms, handoff_type: run.handoff_type
+        }
+      end
+
+      def version_json(version)
+        {
+          id: version.id.to_s, number: version.number, created_at: version.created_at,
+          user_name: version.user&.name, reason: version.reason, changed_fields: version.changed_fields
         }
       end
     end
