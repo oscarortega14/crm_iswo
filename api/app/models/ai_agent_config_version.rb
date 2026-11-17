@@ -27,17 +27,20 @@ class AiAgentConfigVersion < ApplicationRecord
 
   # Versión vigente; la crea si no hay ninguna o si el contenido cambió.
   # @return [AiAgentConfigVersion]
+  # La primera versión no lista campos cambiados: no hay con qué comparar.
   def self.record!(tenant, user: nil, reason: nil)
-    content = tenant.ai_agent_config.version_content
-    latest = where(tenant: tenant).recent.first
-    return latest if latest && latest.content == content
+    ActsAsTenant.with_tenant(tenant) do
+      content = tenant.ai_agent_config.version_content
+      latest = recent.first
+      return latest if latest && latest.content == content
 
-    changed = latest ? content.keys.reject { |k| latest.content[k] == content[k] } : content.keys
-    create!(tenant: tenant, user: user, number: (latest&.number || 0) + 1, content: content,
-            changed_fields: changed, reason: reason.to_s.strip.truncate(300).presence ||
-                                             (latest ? nil : "Versión inicial"))
-  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
-    # Dos respuestas a la vez crearon la misma versión: queda la primera.
-    where(tenant: tenant).recent.first
+      changed = latest ? content.keys.reject { |k| latest.content[k] == content[k] } : []
+      create!(tenant: tenant, user: user, number: (latest&.number || 0) + 1, content: content,
+              changed_fields: changed, reason: reason.to_s.strip.truncate(300).presence ||
+                                               (latest ? nil : "Versión inicial"))
+    rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+      # Dos respuestas a la vez crearon la misma versión: queda la primera.
+      recent.first
+    end
   end
 end

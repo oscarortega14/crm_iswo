@@ -135,7 +135,7 @@ RSpec.describe AiAgent::Responder do
 
       run = described_class.call(message: msg, client: FakeOpenaiClient.new({ content: "Certificamos ISO 9001." })).run
 
-      expect(run.config_version).to have_attributes(number: 1, reason: "Versión inicial")
+      expect(run.config_version).to have_attributes(number: 1, reason: "Versión inicial", changed_fields: [])
       expect(run.code_version).to eq(AiAgent::CodeVersion.current).and match(/\A\h{12}\z/)
       expect(run.latency_ms).to be_between(9000, 15_000)
       expect(run.model_ms).to be >= 0
