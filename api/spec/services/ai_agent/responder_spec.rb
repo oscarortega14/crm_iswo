@@ -128,6 +128,35 @@ RSpec.describe AiAgent::Responder do
     expect(described_class.call(message: inbound("¿hola?"), client: FakeOpenaiClient.new).status).to eq("skipped")
   end
 
+  describe "topes de costo (RFC §13)" do
+    it "al llegar al tope de la conversación no llama al modelo: aviso y pasa a un asesor" do
+      tenant.ai_agent_config.update!(limits: { conversation_tokens: 1_000 })
+      AiAgentRun.create!(tenant: tenant, contact: contact, status: "replied", input_tokens: 1_000, output_tokens: 50)
+      client = FakeOpenaiClient.new
+
+      result = described_class.call(message: inbound("¿Y el precio?"), client: client)
+
+      expect(client.requests).to be_empty
+      expect(result.status).to eq("handoff")
+      expect(result.run.reply_message.body).to eq(described_class::HANDOFF_FALLBACK)
+      expect(result.run.handoff_type).to eq("tope_conversacion")
+      expect(contact.reload.whatsapp_automation_paused?).to be(true)
+    end
+
+    it "al llegar al tope del mes pasa a un asesor y avisa a los admin" do
+      create(:user, :admin, tenant: tenant)
+      tenant.ai_agent_config.update!(limits: { monthly_budget_usd: 1 })
+      other = create(:contact, tenant: tenant)
+      AiAgentRun.create!(tenant: tenant, contact: other, status: "replied", model: "gpt-4.1-mini",
+                         input_tokens: 3_000_000, output_tokens: 0)
+
+      result = described_class.call(message: inbound("Hola"), client: FakeOpenaiClient.new)
+
+      expect(result.run.handoff_type).to eq("tope_mensual")
+      expect(Notification.where(kind: "ai_agent_budget").pluck(:title)).to include("El asistente IA llegó al tope de costo del mes")
+    end
+  end
+
   describe "filtro de precios (RFC §6 y §16)" do
     it "un precio que no está en la información aprobada no se envía: aviso fijo y pasa a un asesor" do
       msg = inbound("¿Cuánto cuesta?")

@@ -20,6 +20,8 @@ module AiAgent
   #   consent_required — pedir esa autorización (por defecto sí)
   #   pilot_numbers    — piloto: si hay números (E.164), solo les responde a
   #                      ellos; vacío = responde a todos
+  #   limits           — topes de costo (AiAgent::Budget): conversation_tokens
+  #                      (por contacto en 24 h) y monthly_budget_usd; 0 = sin tope
   #
   # Agenda (fase 2, AiAgent::Scheduler) en settings["ai_agent"]["calendar"]:
   #   calendar_id, duration_minutes, work_days (0=domingo…6), start_time,
@@ -65,6 +67,7 @@ module AiAgent
       "client_offsets" => [ 24, 1 ], "whatsapp_template_id" => nil, "no_show_template_id" => nil,
       "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true
     }.freeze
+    LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20 }.freeze
     CLIENT_OFFSET_OPTIONS = [ 48, 24, 4, 2, 1 ].freeze
     MAX_PILOT_NUMBERS = 20
     TIME_FORMAT = /\A([01]\d|2[0-3]):[0-5]\d\z/
@@ -117,6 +120,10 @@ module AiAgent
       REMINDER_DEFAULTS.merge(raw["reminders"] || {})
     end
 
+    def limits
+      LIMIT_DEFAULTS.merge((raw["limits"] || {}).compact)
+    end
+
     # Plantilla aprobada (o sin sincronizar) del catálogo, o nil.
     def reminder_template(key = "whatsapp_template_id")
       id = reminders[key]
@@ -140,6 +147,7 @@ module AiAgent
       next_config["calendar"] = normalize_calendar(attrs["calendar"]) if attrs.key?("calendar")
       next_config["reminders"] = normalize_reminders(attrs["reminders"]) if attrs.key?("reminders")
       next_config["pilot_numbers"] = normalize_pilot_numbers(attrs["pilot_numbers"]) if attrs.key?("pilot_numbers")
+      next_config["limits"] = normalize_limits(attrs["limits"]) if attrs.key?("limits")
       next_config["enabled"] = ActiveModel::Type::Boolean.new.cast(attrs["enabled"]) == true if attrs.key?("enabled")
       if attrs.key?("consent_required")
         next_config["consent_required"] = ActiveModel::Type::Boolean.new.cast(attrs["consent_required"]) == true
@@ -216,6 +224,18 @@ module AiAgent
       numbers
     end
 
+    # 0 = sin tope. Montos con dos decimales.
+    def normalize_limits(input)
+      input = (input || {}).to_h.stringify_keys.slice(*LIMIT_DEFAULTS.keys)
+      lim = limits.merge(input)
+      tokens = Integer(lim["conversation_tokens"].to_s, exception: false)
+      budget = Float(lim["monthly_budget_usd"].to_s, exception: false)
+      raise ArgumentError, "El tope por conversación debe ser un número de tokens." if tokens.nil? || tokens.negative?
+      raise ArgumentError, "El presupuesto mensual debe ser un valor en dólares." if budget.nil? || budget.negative?
+
+      { "conversation_tokens" => tokens.clamp(0, 2_000_000), "monthly_budget_usd" => budget.clamp(0, 100_000).round(2) }
+    end
+
     def normalize_reminders(input)
       input = (input || {}).to_h.stringify_keys.slice(*REMINDER_DEFAULTS.keys)
       rem = reminders.merge(input)
@@ -249,7 +269,7 @@ module AiAgent
         "model" => OpenaiClient.model_name, "defaults" => DEFAULTS,
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,
-        "calendar" => calendar, "calendar_active" => calendar_active?, "reminders" => reminders,
+        "calendar" => calendar, "calendar_active" => calendar_active?, "reminders" => reminders, "limits" => limits,
         "google_configured" => GoogleCalendar.configured?,
         "service_account_email" => GoogleCalendar.service_account_email
       }

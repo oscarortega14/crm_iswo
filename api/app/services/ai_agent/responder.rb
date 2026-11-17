@@ -102,6 +102,9 @@ module AiAgent
       chat = history(contact)
       tools = Tools.new(contact: contact, opportunity: opportunity, scheduler: scheduler, trigger_message: message,
                         notice_shown: notice_shown?(chat))
+      if (limit = budget.limit_reached(contact))
+        return limit_handoff(message, contact, opportunity, tools, limit)
+      end
       return reply_to_media(message, contact, opportunity, tools) if text_of(message).blank?
 
       messages = [ system_message(contact, opportunity, chat) ] + chat
@@ -210,6 +213,23 @@ module AiAgent
     def media_notice_sent_recently?(contact)
       contact.ai_agent_runs.where(created_at: 1.hour.ago.., status: "replied")
              .where("tool_calls @> ?", [ { name: MEDIA_NOTICE } ].to_json).exists?
+    end
+
+    # ---- Topes de costo (AiAgent::Budget) --------------------------------------
+
+    def budget = @budget ||= Budget.new(@tenant)
+
+    # Se llegó a un tope: sin llamar al modelo, el cliente recibe el aviso de
+    # que lo atiende una persona y el chat pasa a un asesor.
+    def limit_handoff(message, contact, opportunity, tools, type)
+      reason = if type == "tope_mensual"
+                 "Se llegó al tope de costo del mes del asistente (USD #{format('%.2f', budget.monthly_budget)})"
+      else
+                 "La conversación llegó al tope de #{budget.conversation_limit} tokens en 24 h"
+      end
+      handoff = system_handoff(tools, type, reason)
+      sent = deliver(message, contact, opportunity, HANDOFF_FALLBACK)
+      finish(contact, message, "handoff", [ handoff ], {}, reply_message: sent)
     end
 
     # ---- Fallas de OpenAI -----------------------------------------------------
@@ -606,7 +626,15 @@ module AiAgent
         code_version: CodeVersion.current, latency_ms: latency_ms(message, reply_message),
         model_ms: ((@model_seconds * 1000).round if usage[:model])
       )
+      check_budget_alerts unless status == "skipped"
       Result.new(status: status, reply: reply_message&.body, tool_calls: calls, run: run)
+    end
+
+    # Avisos del 80 % y 100 % del mes; nunca frena la respuesta.
+    def check_budget_alerts
+      Budget.new(@tenant).alert_if_needed!
+    rescue StandardError => e
+      Rails.logger.warn("[AiAgent::Responder] alerta de presupuesto: #{e.class}: #{e.message}")
     end
 
     # La trazabilidad nunca deja una respuesta sin registrar.

@@ -120,6 +120,19 @@ nuevos, autorizaciones de datos y bajas.
   cuando el paso lo decide él. El tipo aparece en la notificación, el recordatorio y la Actividad.
 - **Métricas**: pasos a asesor por tipo y tiempo de respuesta (mediana y percentil 90; meta del RFC: menos de 10 s).
 
+## Topes de costo (RFC §13 y §16)
+
+En Ajustes → Asistente IA (`AiAgent::Budget`; 0 = sin tope):
+
+| Tope | Por defecto | Al llegar |
+|---|---|---|
+| Tokens por conversación en 24 h | 60.000 (≈ 40 mensajes) | Sin llamar al modelo: el cliente recibe el aviso de que lo atiende una persona y el chat pasa a un asesor (`tope_conversacion`). |
+| Presupuesto del mes (USD) | 20 | Al 80 %: notificación a los admin. Al 100 %: notificación y cada chat nuevo pasa a un asesor (`tope_mensual`) hasta el mes siguiente o hasta subir el tope. |
+
+El gasto se estima con los tokens de `ai_agent_runs` y el precio del modelo (`Budget::PRICES`, USD por millón);
+el mes es el calendario del tenant. Actividad muestra «Este mes: USD x de y». Se suma al límite de 40 respuestas
+por contacto al día.
+
 ## Conversaciones de referencia (RFC §13, §14, §16 y §17)
 
 Suite con el modelo real y la configuración del tenant (`AiAgent::Evaluation`, casos en

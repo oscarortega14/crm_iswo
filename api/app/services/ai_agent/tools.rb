@@ -34,7 +34,9 @@ module AiAgent
       "promesa" => "Prometió un asesor",
       "multimedia" => "Audio o archivo",
       "falla_ia" => "Falla del asistente",
-      "precio_no_aprobado" => "Precio no aprobado"
+      "precio_no_aprobado" => "Precio no aprobado",
+      "tope_conversacion" => "Tope de la conversación",
+      "tope_mensual" => "Tope de costo del mes"
     }.freeze
     MODEL_HANDOFF_TYPES = %w[pidio_asesor compra_o_cotizacion molesto sin_informacion agenda datos_personales
                              otro].freeze

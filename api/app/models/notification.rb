@@ -20,7 +20,7 @@ class Notification < ApplicationRecord
     new_lead stage_change duplicate_found
     whatsapp_message_received ai_agent_error
     ai_agent_hot_lead ai_agent_handoff appointment
-    email_campaign_paused
+    email_campaign_paused ai_agent_budget
   ].freeze
   enum :kind, KINDS.zip(KINDS).to_h, prefix: true, default: "reminder_due"
 

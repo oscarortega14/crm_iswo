@@ -132,6 +132,19 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
       expect(AuditEvent.where(action: "ai_agent.update").last.metadata).to include("config_version" => 2)
     end
 
+    it "topes de costo: se guardan validados y la actividad muestra el gasto del mes" do
+      patch "/api/v1/ai_agent", headers: auth_headers(admin),
+            params: { ai_agent: { limits: { conversation_tokens: "80000", monthly_budget_usd: "35.5" } } }.to_json
+      expect(json.dig("data", "limits")).to eq("conversation_tokens" => 80_000, "monthly_budget_usd" => 35.5)
+
+      patch "/api/v1/ai_agent", headers: auth_headers(admin),
+            params: { ai_agent: { limits: { monthly_budget_usd: "-1" } } }.to_json
+      expect(response).to have_http_status(:unprocessable_content)
+
+      get "/api/v1/ai_agent/activity", headers: auth_headers(manager)
+      expect(json.dig("meta", "budget")).to include("month_usd" => 0.0, "monthly_budget_usd" => 35.5, "percent" => 0)
+    end
+
     it "consultor no ve el historial" do
       get "/api/v1/ai_agent/versions", headers: auth_headers(consultant)
       expect(response).to have_http_status(:forbidden)

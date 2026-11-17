@@ -27,6 +27,7 @@ module Api
         authorize :ai_agent, :update?
         attrs = params.require(:ai_agent).permit(
           :enabled, :default_owner_id, :consent_required, *AiAgent::Config::TEXT_FIELDS, { pilot_numbers: [] },
+          { limits: %i[conversation_tokens monthly_budget_usd] },
           calendar: [ :calendar_id, :duration_minutes, :start_time, :end_time, :min_notice_hours, :max_days_ahead,
                       :location, { work_days: [] } ],
           reminders: [ :whatsapp_template_id, :no_show_template_id, :email_enabled, :staff_offset_minutes,
@@ -162,7 +163,8 @@ module Api
               input_tokens:  totals.sum(:input_tokens),
               output_tokens: totals.sum(:output_tokens)
             },
-            metrics: AiAgent::Metrics.new(current_tenant, since: since).call
+            metrics: AiAgent::Metrics.new(current_tenant, since: since).call,
+            budget: AiAgent::Budget.new(current_tenant).as_json
           }
         }
       end
