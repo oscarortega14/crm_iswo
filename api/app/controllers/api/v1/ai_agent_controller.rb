@@ -40,7 +40,8 @@ module Api
           calendar: [ :calendar_id, :duration_minutes, :start_time, :end_time, :min_notice_hours, :max_days_ahead,
                       :location, { work_days: [] } ],
           reminders: [ :whatsapp_template_id, :no_show_template_id, :email_enabled, :staff_offset_minutes,
-                       :daily_summary, :no_show_followup, { client_offsets: [] } ]
+                       :daily_summary, :no_show_followup, :post_demo_followup, :post_demo_template_id,
+                       :post_demo_hours, { client_offsets: [] } ]
         )
         was_enabled = agent_config.enabled?
         agent_config.update!(attrs, user: current_user)

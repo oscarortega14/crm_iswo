@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_19_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_19_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -141,6 +141,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_130000) do
     t.bigint "tenant_id", null: false
     t.string "title"
     t.datetime "updated_at", null: false
+    t.datetime "post_demo_followup_at", comment: "mensaje «¿qué te pareció?» enviado"
     t.index ["contact_id", "status"], name: "index_appointments_on_contact_id_and_status"
     t.index ["contact_id"], name: "index_appointments_on_contact_id"
     t.index ["opportunity_id"], name: "index_appointments_on_opportunity_id"

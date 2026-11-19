@@ -19,11 +19,15 @@ module AiAgent
   #     (variables en orden: nombre, fecha y hora, lugar). Sin plantilla y con
   #     la ventana cerrada, no se envía WhatsApp.
   #   - Correo: si está activado y el contacto tiene correo.
-  # También envía el mensaje para reagendar cuando se marca «No asistió».
+  # También envía el mensaje para reagendar cuando se marca «No asistió» y,
+  # unas horas después de una cita marcada «Asistió», pregunta qué le pareció
+  # (RFC-001 v2 del asistente §5); la respuesta la atiende el asistente.
   # ==========================================================================
   class AppointmentReminders
     SERVICE_WINDOW = 23.hours
     LOOKAHEAD      = 49.hours
+    # Citas realizadas hace más que esto ya no reciben el «¿qué te pareció?».
+    POST_DEMO_MAX_AGE = 7.days
 
     def self.dispatch_due!(tenant) = new(tenant).dispatch_due!
 
@@ -62,6 +66,34 @@ module AiAgent
         sent += 1 unless result["skipped"]
       end
       sent
+    end
+
+    # «¿Qué te pareció?» a las citas realizadas que ya cumplieron las horas
+    # configuradas. Sin canal disponible se reintenta en la siguiente pasada
+    # mientras la cita tenga menos de POST_DEMO_MAX_AGE.
+    # @return [Integer] mensajes enviados
+    def dispatch_post_demo!
+      return 0 unless @settings["post_demo_followup"]
+
+      hours = @settings["post_demo_hours"].to_i.clamp(1, 72)
+      due = @tenant.appointments.status_completed.where(post_demo_followup_at: nil)
+                   .where(ends_at: POST_DEMO_MAX_AGE.ago..hours.hours.ago).includes(:contact, :opportunity)
+      due.count { |appointment| send_post_demo_followup!(appointment) }
+    end
+
+    def send_post_demo_followup!(appointment)
+      contact = appointment.contact
+      return false if contact.nil? || contact.whatsapp_opted_out?
+
+      name = first_name(contact)
+      text = "Hola #{name}, gracias por tu tiempo en la reunión con #{@tenant.name}. ¿Qué te pareció? " \
+             "Si te quedó alguna duda o quieres avanzar con la propuesta, responde este mensaje."
+      message = send_whatsapp(appointment, text, @config.reminder_template("post_demo_template_id"),
+                              [ name, @tenant.name ])
+      return false unless message
+
+      appointment.update_columns(post_demo_followup_at: Time.current, updated_at: Time.current)
+      true
     end
 
     # Mensaje para reagendar a quien no asistió.

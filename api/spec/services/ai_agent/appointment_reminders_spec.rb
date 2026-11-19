@@ -119,4 +119,43 @@ RSpec.describe AiAgent::AppointmentReminders do
     expect(appointment.reload.no_show_followup_at).to be_present
     expect { service.send_no_show_followup!(appointment) }.not_to have_enqueued_mail(AppointmentMailer, :no_show)
   end
+
+  describe "después de la demo: «¿qué te pareció?» (RFC §5)" do
+    let(:done) do
+      create(:appointment, tenant: tenant, contact: contact, owner_user: owner, status: "completed",
+                           starts_at: 4.hours.ago, ends_at: 3.hours.ago)
+    end
+
+    it "con la ventana abierta envía texto libre una sola vez, pasadas las horas configuradas" do
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: contact, body: "Gracias", provider: "whatsapp_cloud")
+      done
+      expect(described_class.new(tenant).dispatch_post_demo!).to eq(1)
+      msg = WhatsappMessage.direction_out.last
+      expect(msg).to have_attributes(automated: true)
+      expect(msg.body).to include("María", "¿Qué te pareció?")
+      expect(done.reload.post_demo_followup_at).to be_present
+      expect(described_class.new(tenant).dispatch_post_demo!).to eq(0)
+    end
+
+    it "antes de las horas configuradas, desactivado o con la ventana cerrada sin plantilla no envía nada" do
+      create(:appointment, tenant: tenant, contact: contact, status: "completed", starts_at: 90.minutes.ago,
+                           ends_at: 1.hour.ago)
+      expect(described_class.new(tenant).dispatch_post_demo!).to eq(0)
+
+      done
+      expect(described_class.new(tenant).dispatch_post_demo!).to eq(0)
+      expect(done.reload.post_demo_followup_at).to be_nil
+
+      tenant.ai_agent_config.update!(reminders: { post_demo_followup: false })
+      expect(described_class.new(tenant).dispatch_post_demo!).to eq(0)
+    end
+
+    it "con la ventana cerrada usa la plantilla elegida (nombre y empresa)" do
+      tenant.ai_agent_config.update!(reminders: { post_demo_template_id: template.id })
+      done
+      expect(described_class.new(tenant).dispatch_post_demo!).to eq(1)
+      expect(WhatsappMessage.direction_out.last).to have_attributes(message_type: "template",
+                                                                    template_params: [ "María", tenant.name ])
+    end
+  end
 end

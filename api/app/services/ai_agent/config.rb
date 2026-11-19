@@ -46,7 +46,9 @@ module AiAgent
   #
   # Recordatorios (fase 3, AiAgent::AppointmentReminders) en ["reminders"]:
   #   client_offsets (horas antes), whatsapp_template_id, no_show_template_id,
-  #   email_enabled, staff_offset_minutes, daily_summary, no_show_followup
+  #   email_enabled, staff_offset_minutes, daily_summary, no_show_followup,
+  #   post_demo_followup, post_demo_template_id, post_demo_hours (horas después
+  #   de terminar la cita realizada en que pregunta qué le pareció)
   # ==========================================================================
   class Config
     TEXT_FIELDS = %w[assistant_name business_info faq tone sales_process qualification handoff_rules
@@ -82,7 +84,8 @@ module AiAgent
     }.freeze
     REMINDER_DEFAULTS = {
       "client_offsets" => [ 24, 1 ], "whatsapp_template_id" => nil, "no_show_template_id" => nil,
-      "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true
+      "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true,
+      "post_demo_followup" => true, "post_demo_template_id" => nil, "post_demo_hours" => 2
     }.freeze
     LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20 }.freeze
     # RFC-001 v2 del asistente §7 (orientativos hasta validarlos con comercial).
@@ -440,9 +443,10 @@ module AiAgent
       bool = ActiveModel::Type::Boolean.new
       rem["client_offsets"] = Array(rem["client_offsets"]).map(&:to_i).select { |h| CLIENT_OFFSET_OPTIONS.include?(h) }
                                                                      .uniq.sort.reverse
-      %w[email_enabled daily_summary no_show_followup].each { |k| rem[k] = bool.cast(rem[k]) == true }
+      %w[email_enabled daily_summary no_show_followup post_demo_followup].each { |k| rem[k] = bool.cast(rem[k]) == true }
+      rem["post_demo_hours"] = rem["post_demo_hours"].to_i.clamp(1, 72)
       rem["staff_offset_minutes"] = rem["staff_offset_minutes"].to_i.clamp(0, 1440)
-      %w[whatsapp_template_id no_show_template_id].each do |k|
+      %w[whatsapp_template_id no_show_template_id post_demo_template_id].each do |k|
         rem[k] = rem[k].presence&.to_s
         next if rem[k].nil? || tenant.whatsapp_templates.active.exists?(id: rem[k])
 
