@@ -16,7 +16,10 @@
 class WhatsappInboundAutomationJob < ApplicationJob
   queue_as :integrations
 
-  DEBOUNCE = 8.seconds
+  # 5 s: suficiente para juntar mensajes seguidos y dejar margen para la meta
+  # de menos de 10 s por respuesta (RFC-001 v2 del asistente §13). Con 8 s la
+  # mediana en producción era 10,2 s.
+  DEBOUNCE = 5.seconds
 
   def perform(message_id)
     message = ActsAsTenant.without_tenant { WhatsappMessage.find_by(id: message_id) }
