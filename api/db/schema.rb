@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_19_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_19_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -221,11 +221,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_140000) do
     t.string "whatsapp_opt_in_source", comment: "manual | import | form | reply_stop_in | reply_confirm"
     t.datetime "whatsapp_opt_out_at"
     t.string "whatsapp_opt_out_source", comment: "reply | manual"
+    t.bigint "referred_by_contact_id", comment: "contacto que lo recomendó (referido por el asistente)"
     t.index "((((COALESCE(first_name, ''::character varying))::text || ' '::text) || (COALESCE(last_name, ''::character varying))::text)) gin_trgm_ops", name: "index_contacts_on_full_name_trgm", using: :gin
     t.index "tenant_id, lower((email)::text)", name: "index_contacts_on_lower_email", where: "((email IS NOT NULL) AND (discarded_at IS NULL))"
     t.index ["discarded_at"], name: "index_contacts_on_discarded_at"
     t.index ["email_opt_out_at"], name: "index_contacts_on_email_opt_out_at"
     t.index ["owner_user_id"], name: "index_contacts_on_owner_user_id"
+    t.index ["referred_by_contact_id"], name: "index_contacts_on_referred_by_contact_id"
     t.index ["tenant_id", "document_id_bidx"], name: "index_contacts_on_tenant_id_and_document_id_bidx", where: "((document_id_bidx IS NOT NULL) AND (discarded_at IS NULL))"
     t.index ["tenant_id", "email"], name: "index_contacts_on_tenant_id_and_email"
     t.index ["tenant_id", "owner_user_id"], name: "index_contacts_on_tenant_id_and_owner_user_id"
@@ -891,6 +893,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_140000) do
   add_foreign_key "audit_events", "tenants"
   add_foreign_key "audit_events", "users"
   add_foreign_key "bant_criteria", "tenants"
+  add_foreign_key "contacts", "contacts", column: "referred_by_contact_id", on_delete: :nullify
   add_foreign_key "contacts", "tenants"
   add_foreign_key "contacts", "users", column: "owner_user_id"
   add_foreign_key "duplicate_flags", "opportunities"

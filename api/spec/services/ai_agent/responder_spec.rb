@@ -87,6 +87,20 @@ RSpec.describe AiAgent::Responder do
     expect(client.requests.last[:messages].last).to include(role: "tool")
   end
 
+  it "calificar_lead guarda la última intención y la fecha de decisión (§11); ignora fechas inválidas o pasadas" do
+    tools = AiAgent::Tools.new(contact: contact, opportunity: opportunity)
+    tools.call("calificar_lead", { "temperatura" => "warm", "resumen" => "ISO 9001", "intencion" => "Pedir cotización",
+                                   "fecha_decision" => 1.month.from_now.to_date.iso8601 })
+    expect(opportunity.reload.expected_close_on).to eq(1.month.from_now.to_date)
+    expect(opportunity.opportunity_logs.where(action: "classify").last.changes_data)
+      .to include("intencion" => "Pedir cotización", "fecha_decision" => 1.month.from_now.to_date.iso8601)
+
+    %w[ayer 2020-01-01].each do |bad|
+      tools.call("calificar_lead", { "temperatura" => "warm", "resumen" => "ISO 9001", "fecha_decision" => bad })
+    end
+    expect(opportunity.reload.expected_close_on).to eq(1.month.from_now.to_date)
+  end
+
   it "un contacto nuevo de WhatsApp sin oportunidad: al calificarlo se abre una a nombre del asesor por defecto" do
     seller = create(:user, :consultant, tenant: tenant, name: "Paula Ríos")
     tenant.ai_agent_config.update!(default_owner_id: seller.id)
@@ -516,7 +530,7 @@ RSpec.describe AiAgent::Responder do
       referred = tenant.contacts.find_by!(first_name: "Carlos")
       expect(referred).to have_attributes(last_name: "Pérez", company_name: "Alimentos del Sur", phone_e164: "+593987654321",
                                           owner_user_id: owner.id, source_kind: "referral",
-                                          source_label: "Referido por María")
+                                          source_label: "Referido por María", referred_by_contact_id: contact.id)
       opp = referred.opportunities.sole
       expect(opp).to have_attributes(owner_user_id: owner.id, lead_source_id: referral_source.id)
       expect(opp.description).to eq("Recomendado por María (asistente IA). Necesita ISO 22000")

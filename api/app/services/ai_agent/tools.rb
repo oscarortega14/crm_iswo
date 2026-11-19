@@ -63,7 +63,10 @@ module AiAgent
               necesidad: { type: "string" },
               urgencia: { type: "string" },
               presupuesto: { type: "string" },
-              decisor: { type: "string", description: "Si es quien decide o quién decide" }
+              decisor: { type: "string", description: "Si es quien decide o quién decide" },
+              intencion: { type: "string", description: "Qué quiere hacer ahora el cliente, en pocas palabras " \
+                                                         "(p. ej. «pedir cotización», «agendar demo», «solo explorar»)" },
+              fecha_decision: { type: "string", description: "Cuándo piensa decidir, si lo dijo (AAAA-MM-DD)" }
             },
             required: %w[temperatura resumen]
           }
@@ -371,18 +374,30 @@ module AiAgent
       previous = @opportunity.temperature
       # La calificación del asistente manda sobre el recálculo por reglas (BANT).
       @opportunity.preserve_temperature_on_bant_recalc = true
-      @opportunity.update!(temperature: temperature, last_activity_at: Time.current)
+      decision_on = decision_date(args["fecha_decision"])
+      @opportunity.update!({ temperature: temperature, last_activity_at: Time.current,
+                             expected_close_on: decision_on }.compact)
       @opportunity.opportunity_logs.create!(
         tenant: @opportunity.tenant, action: "classify",
         changes_data: LogSanitizer.redact(
           { temperature: temperature, source: "ai_agent", resumen: args["resumen"],
             necesidad: args["necesidad"], urgencia: args["urgencia"], presupuesto: args["presupuesto"],
-            decisor: args["decisor"] }.compact
+            decisor: args["decisor"], intencion: args["intencion"].to_s.squish.truncate(120).presence,
+            fecha_decision: decision_on&.iso8601 }.compact
         )
       )
       notify_hot_lead(args["resumen"]) if temperature == "hot" && previous != "hot"
       custom = args["campos"].is_a?(Hash) ? save_custom_fields(@opportunity, "opportunity", args["campos"]) : []
       custom.any? ? "Calificado como #{temperature}; guardado: #{custom.join(', ')}" : "Calificado como #{temperature}"
+    end
+
+    # Fecha de decisión que dijo el cliente: válida, de hoy en adelante y a
+    # menos de dos años (si no, se ignora).
+    def decision_date(raw)
+      date = Date.iso8601(raw.to_s.strip)
+      date if date.between?(Date.current, 2.years.from_now.to_date)
+    rescue Date::Error
+      nil
     end
 
     def save_contact(args)
@@ -514,7 +529,8 @@ module AiAgent
       referred = tenant.contacts.create!(
         first_name: first_name, last_name: last_name, company_name: args["empresa"].to_s.strip.presence,
         phone_e164: phone, email: email.presence, country: @contact.country, owner_user: owner,
-        source_kind: "referral", source_label: "Referido por #{@contact.display_name}"
+        source_kind: "referral", source_label: "Referido por #{@contact.display_name}",
+        referred_by_contact: @contact
       )
       opportunity = Contacts::ProspectOpportunityCreator.call(
         contact: referred, actor: owner, origin: "ai_agent_referral",

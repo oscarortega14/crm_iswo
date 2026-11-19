@@ -56,6 +56,11 @@ class OpportunitySerializer < ApplicationSerializer
       (o.contact&.has_attribute?(:source_label) ? o.contact[:source_label].presence : nil)
   end
 
+  # Lo que sabe el asistente IA del lead (RFC §11). Solo en el detalle.
+  attribute :ai_profile, if: proc { |_, params| params && params[:detail] } do |o|
+    Opportunities::AiProfile.call(o)
+  end
+
   attribute :pipeline_stage_id do |o|
     o.pipeline_stage_id&.to_s
   end

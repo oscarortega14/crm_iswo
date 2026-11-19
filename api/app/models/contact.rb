@@ -56,6 +56,8 @@ class Contact < ApplicationRecord
   # ---- Asociaciones ---------------------------------------------------------
   belongs_to :tenant
   belongs_to :owner_user, class_name: "User", optional: true
+  # Quién lo recomendó (RFC-001 v2 del asistente §11).
+  belongs_to :referred_by_contact, class_name: "Contact", optional: true
 
   has_many :opportunities, dependent: :destroy
   has_many :landing_form_submissions, dependent: :nullify

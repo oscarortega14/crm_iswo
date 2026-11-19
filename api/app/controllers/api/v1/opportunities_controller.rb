@@ -54,7 +54,7 @@ module Api
       def show
         authorize @opportunity
         render_resource(@opportunity, with: OpportunitySerializer, include: [:owner_user, :lead_source, :contact],
-                        params: opportunity_serializer_params)
+                        params: opportunity_serializer_params.merge(detail: true))
       end
 
       def create
