@@ -29,6 +29,8 @@ class Tenant < ApplicationRecord
   has_many :email_campaigns,        dependent: :destroy
   has_many :ai_agent_runs,          dependent: :delete_all
   has_many :ai_agent_config_versions, dependent: :delete_all
+  has_many :ai_agent_eval_runs,     dependent: :delete_all
+  has_many :ai_agent_eval_cases,    dependent: :delete_all
   has_many :appointments,           dependent: :destroy
   has_many :exports,                dependent: :destroy
   has_many :audit_events,           dependent: :nullify

@@ -19,4 +19,10 @@ class AiAgentPolicy < ApplicationPolicy
   # los chats que ve) y revisar la cola semanal (admin/manager).
   def rate?   = admin? || manager? || consultant?
   def review? = manager_or_admin?
+  # Pruebas con el modelo real (§13): admin las lanza; manager ve resultados y
+  # agrega casos de regresión desde la cola; solo admin los borra.
+  def evals?          = manager_or_admin?
+  def run_evals?      = admin?
+  def add_eval_case?  = manager_or_admin?
+  def delete_eval_case? = admin?
 end

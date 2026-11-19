@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_17_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_19_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -46,6 +46,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_140000) do
     t.bigint "user_id"
     t.index ["tenant_id", "number"], name: "index_ai_agent_config_versions_on_tenant_id_and_number", unique: true
     t.index ["user_id"], name: "index_ai_agent_config_versions_on_user_id"
+  end
+
+  create_table "ai_agent_eval_cases", force: :cascade do |t|
+    t.bigint "tenant_id", null: false
+    t.bigint "created_by_id"
+    t.bigint "source_run_id"
+    t.string "name", limit: 80, null: false
+    t.text "notes"
+    t.boolean "consent", default: true, null: false
+    t.jsonb "messages", default: [], null: false, comment: "[{role, content}] — contexto hasta la pregunta"
+    t.jsonb "expect", default: {}, null: false, comment: "Mismo formato que eval_cases.yml"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "index_ai_agent_eval_cases_on_created_by_id"
+    t.index ["source_run_id"], name: "index_ai_agent_eval_cases_on_source_run_id"
+    t.index ["tenant_id", "name"], name: "index_ai_agent_eval_cases_on_tenant_id_and_name", unique: true
+  end
+
+  create_table "ai_agent_eval_runs", force: :cascade do |t|
+    t.bigint "tenant_id", null: false
+    t.bigint "user_id"
+    t.string "status", default: "queued", null: false, comment: "queued | running | done | error"
+    t.integer "repeat", default: 1, null: false
+    t.integer "total", default: 0, null: false
+    t.integer "passed", default: 0, null: false
+    t.jsonb "results", default: [], null: false, comment: "[{name, category, passed, attempts, failures, reply, tools}]"
+    t.string "model"
+    t.integer "config_version_number"
+    t.text "error"
+    t.datetime "started_at"
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["tenant_id", "created_at"], name: "index_ai_agent_eval_runs_on_tenant_id_and_created_at"
+    t.index ["user_id"], name: "index_ai_agent_eval_runs_on_user_id"
   end
 
   create_table "ai_agent_runs", force: :cascade do |t|
@@ -833,6 +868,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_17_140000) do
   add_foreign_key "ad_integrations", "tenants"
   add_foreign_key "ai_agent_config_versions", "tenants"
   add_foreign_key "ai_agent_config_versions", "users", on_delete: :nullify
+  add_foreign_key "ai_agent_eval_cases", "ai_agent_runs", column: "source_run_id", on_delete: :nullify
+  add_foreign_key "ai_agent_eval_cases", "tenants"
+  add_foreign_key "ai_agent_eval_cases", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "ai_agent_eval_runs", "tenants"
+  add_foreign_key "ai_agent_eval_runs", "users", on_delete: :nullify
   add_foreign_key "ai_agent_runs", "ai_agent_config_versions", column: "config_version_id", on_delete: :nullify
   add_foreign_key "ai_agent_runs", "contacts"
   add_foreign_key "ai_agent_runs", "tenants"

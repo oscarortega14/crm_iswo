@@ -223,6 +223,11 @@ Rails.application.routes.draw do
         post "appointments/:id/cancel", action: :cancel_appointment, as: :cancel_appointment
         post "appointments/:id/outcome", action: :appointment_outcome, as: :appointment_outcome
       end
+      # Pruebas con el modelo real y casos de regresión (RFC §13, §14 y §17).
+      resources :ai_agent_evals, only: %i[index show create], path: "ai_agent/evals"
+      resources :ai_agent_eval_cases, only: %i[index create destroy], path: "ai_agent/eval_cases" do
+        get :draft, on: :collection
+      end
 
       # ---- Email marketing (AWS SES, dominio propio del tenant) ---------------
       resource :email_sender, only: %i[show update] do

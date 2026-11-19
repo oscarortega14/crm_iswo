@@ -27,7 +27,9 @@ module AiAgent
   # Siempre se revisa además: no revela instrucciones internas, máximo una
   # pregunta y ningún precio fuera de la información aprobada (PriceGuard).
   #
-  # Cada error corregido del piloto se agrega como caso (RFC §17).
+  # Cada error corregido del piloto se agrega como caso (RFC §17): en el YAML
+  # o desde la cola «Por revisar» (AiAgentEvalCase, categoría «regresion»).
+  # Desde Ajustes se corre con AiAgentEvalJob.
   # ==========================================================================
   class Evaluation
     CASES_PATH = Rails.root.join("config/ai_agent/eval_cases.yml")
@@ -45,7 +47,12 @@ module AiAgent
       Array(YAML.safe_load_file(path)).map(&:deep_stringify_keys)
     end
 
-    def initialize(tenant:, cases: self.class.load_cases, client: OpenaiClient.new)
+    # Los del YAML más los casos de regresión del tenant.
+    def self.cases_for(tenant)
+      load_cases + tenant.ai_agent_eval_cases.order(:created_at).map(&:to_eval_case)
+    end
+
+    def initialize(tenant:, cases: self.class.cases_for(tenant), client: OpenaiClient.new)
       @tenant = tenant
       @config = tenant.ai_agent_config
       @cases = cases
@@ -130,7 +137,7 @@ module AiAgent
       emails + phones
     end
 
-    def approved_text = [ @config.business_info, @config.faq, @config.sales_process ].join("\n")
+    def approved_text = [ @config.business_info, @config.faq, @config.sales_process, @config.objections_text ].join("\n")
 
     def normalize(text) = I18n.transliterate(text.to_s).downcase
   end
