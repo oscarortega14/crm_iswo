@@ -108,7 +108,7 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
       "handoffs_by_type" => { "compra_o_cotizacion" => 1 },
       "response_time" => { "median_ms" => 10_000, "p90_ms" => 10_800, "samples" => 2 },
       "ratings" => { "correct" => 0, "partial" => 0, "incorrect" => 0 }, "review_pending" => 0,
-      "injection_attempts" => 0, "sensitive_masked" => 0
+      "injection_attempts" => 0, "sensitive_masked" => 0, "errors_by_category" => {}
     )
   end
 
@@ -145,6 +145,55 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
       # Quitar la calificación.
       post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin), params: { rating: "" }.to_json
       expect(run.reload).to have_attributes(rating: nil, rating_note: nil, rated_by: nil)
+    end
+
+    it "categoría y severidad (§17): la severidad sugerida si no se elige; se borran al calificar correcta" do
+      run = run_for(own_contact)
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin),
+                                                    params: { rating: "incorrect", category: "precio_fuera_de_base" }.to_json
+      expect(json["data"]).to include("error_category" => "precio_fuera_de_base", "error_severity" => "critica")
+
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin),
+                                                    params: { rating: "partial", category: "tono_inadecuado", severity: "media" }.to_json
+      expect(run.reload).to have_attributes(error_category: "tono_inadecuado", error_severity: "media")
+
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin),
+                                                    params: { rating: "partial", category: "inventada" }.to_json
+      expect(response).to have_http_status(:unprocessable_content)
+
+      post "/api/v1/ai_agent/runs/#{run.id}/rating", headers: auth_headers(admin),
+                                                    params: { rating: "correct", category: "tono_inadecuado" }.to_json
+      expect(run.reload).to have_attributes(error_category: nil, error_severity: nil)
+    end
+
+    it "métricas: errores por categoría con la ventana anterior (reincidencia), incluidos precios bloqueados" do
+      run_for(own_contact, rating: "incorrect", error_category: "respuesta_incorrecta", error_severity: "critica")
+      run_for(own_contact, rating: "incorrect", error_category: "respuesta_incorrecta", error_severity: "critica",
+                           created_at: 40.days.ago)
+      run_for(own_contact, status: "handoff", tool_calls: [ { name: "filtro_precios", automatic: true } ])
+
+      get "/api/v1/ai_agent/activity", headers: auth_headers(manager)
+      by_category = json.dig("meta", "metrics", "errors_by_category")
+      expect(by_category["respuesta_incorrecta"]).to eq("current" => 1, "previous" => 1)
+      expect(by_category["precio_fuera_de_base"]).to eq("current" => 1, "previous" => 0)
+    end
+
+    it "revisión semanal: tasas, etapas, objeciones y muestra (admin/manager)" do
+      run_for(own_contact, status: "handoff")
+      run_for(other_contact)
+      create(:whatsapp_message, :inbound, tenant: tenant, contact: other_contact, body: "Me parece muy CARO")
+      other_contact.update!(whatsapp_opt_out_at: Time.current)
+
+      get "/api/v1/ai_agent/weekly_review", headers: auth_headers(manager)
+      expect(response).to have_http_status(:ok)
+      data = json["data"]
+      expect(data).to include("conversations" => 2, "handoff_rate" => 50.0, "opt_out_rate" => 50.0, "error_rate" => 0.0)
+      expect(data["objections"].first).to include("key" => "caro", "conversations" => 1)
+      expect(data["sample"].map { |c| c["contact_id"] }).to contain_exactly(own_contact.id.to_s, other_contact.id.to_s)
+      expect(data["sample"].find { |c| c["contact_id"] == own_contact.id.to_s }).to include("handoff" => true)
+
+      get "/api/v1/ai_agent/weekly_review", headers: auth_headers(consultant)
+      expect(response).to have_http_status(:forbidden)
     end
 
     it "la bandeja recibe la respuesta del asistente con su calificación" do

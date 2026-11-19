@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_19_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_19_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -107,6 +107,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_120000) do
     t.jsonb "tool_calls", default: [], null: false, comment: "[{name, arguments, result}]"
     t.bigint "trigger_message_id"
     t.datetime "updated_at", null: false
+    t.string "error_category", comment: "AiAgentRun::ERROR_CATEGORIES (solo con calificación parcial o incorrecta)"
+    t.string "error_severity", comment: "critica | alta | media | baja"
     t.index ["config_version_id"], name: "index_ai_agent_runs_on_config_version_id"
     t.index ["contact_id", "created_at"], name: "index_ai_agent_runs_on_contact_id_and_created_at"
     t.index ["contact_id"], name: "index_ai_agent_runs_on_contact_id"

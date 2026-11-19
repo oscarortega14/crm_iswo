@@ -7,6 +7,17 @@ class AiAgentRun < ApplicationRecord
   STATUSES = %w[replied handoff skipped error].freeze
   # Calificación del asesor (RFC-001 v2 del asistente §17).
   RATINGS = %w[correct partial incorrect].freeze
+  # Categorías del RFC §17 y la severidad que se sugiere para cada una.
+  ERROR_CATEGORIES = {
+    "respuesta_incorrecta"   => "critica",
+    "precio_fuera_de_base"   => "critica",
+    "transferencia_fallida"  => "alta",
+    "cita_fallida"           => "alta",
+    "referido_duplicado"     => "alta",
+    "objecion_sin_respuesta" => "media",
+    "tono_inadecuado"        => "baja"
+  }.freeze
+  SEVERITIES = %w[critica alta media baja].freeze
 
   belongs_to :tenant
   belongs_to :contact
@@ -18,6 +29,8 @@ class AiAgentRun < ApplicationRecord
 
   validates :status, inclusion: { in: STATUSES }
   validates :rating, inclusion: { in: RATINGS }, allow_nil: true
+  validates :error_category, inclusion: { in: ERROR_CATEGORIES.keys }, allow_nil: true
+  validates :error_severity, inclusion: { in: SEVERITIES }, allow_nil: true
 
   scope :recent, -> { order(created_at: :desc) }
 

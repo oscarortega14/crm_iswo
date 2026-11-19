@@ -24,7 +24,8 @@ class WhatsappMessageSerializer < ApplicationSerializer
   # Mensaje del asistente IA: su respuesta y la calificación del asesor (§17).
   attribute :ai_run do |m|
     run = m.automated && m.direction == "out" ? m.ai_agent_reply_run : nil
-    run && { id: run.id.to_s, rating: run.rating, rating_note: run.rating_note }
+    run && { id: run.id.to_s, rating: run.rating, rating_note: run.rating_note,
+             error_category: run.error_category, error_severity: run.error_severity }
   end
 
   belongs_to :contact,     serializer: :contact

@@ -15,6 +15,7 @@ module Api
     #   POST  /api/v1/ai_agent/runs/:id/rating      { rating, note } calificar una respuesta
     #                                               (admin/manager; consultor en sus chats)
     #   POST  /api/v1/ai_agent/runs/:id/review      { note } marcar revisada (admin/manager)
+    #   GET   /api/v1/ai_agent/weekly_review        revisión semanal: tasas y muestra de 30 chats (admin/manager)
     #   POST  /api/v1/ai_agent/chats     pausar / reanudar el asistente en todos los chats (admin)
     #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google (admin)
     #   GET   /api/v1/ai_agent/appointments             próximas citas (admin/manager)
@@ -93,12 +94,20 @@ module Api
         raise ActiveRecord::RecordNotFound unless policy_scope(Contact).exists?(id: run.contact_id)
 
         rating = params[:rating].presence
+        # Categoría y severidad (§17) solo cuando la respuesta estuvo mal; sin
+        # severidad elegida, la sugerida para la categoría.
+        wrong = %w[partial incorrect].include?(rating)
+        category = (params[:category].presence if wrong)
+        severity = (params[:severity].presence || AiAgentRun::ERROR_CATEGORIES[category] if category)
         run.update!(rating: rating, rating_note: (params[:note].to_s.strip.truncate(1000).presence if rating),
-                    rated_by: (current_user if rating), rated_at: (Time.current if rating))
+                    rated_by: (current_user if rating), rated_at: (Time.current if rating),
+                    error_category: category, error_severity: severity)
         AuditLogger.record!(tenant: current_tenant, user: current_user, action: "ai_agent.rate",
-                            entity_type: "AiAgentRun", entity_id: run.id, metadata: { rating: rating },
+                            entity_type: "AiAgentRun", entity_id: run.id,
+                            metadata: { rating: rating, category: category, severity: severity },
                             ip_address: request.remote_ip, user_agent: request.user_agent)
-        render json: { data: { id: run.id.to_s, rating: run.rating, rating_note: run.rating_note } }
+        render json: { data: { id: run.id.to_s, rating: run.rating, rating_note: run.rating_note,
+                               error_category: run.error_category, error_severity: run.error_severity } }
       rescue ActiveRecord::RecordInvalid
         render json: { error: "invalid", message: "Calificación inválida." }, status: :unprocessable_content
       end
@@ -120,6 +129,12 @@ module Api
                             entity_type: "AiAgentRun", entity_id: run.id,
                             ip_address: request.remote_ip, user_agent: request.user_agent)
         head :no_content
+      end
+
+      # Revisión semanal (§17): tasas de la semana y una muestra de conversaciones.
+      def weekly_review
+        authorize :ai_agent, :review?
+        render json: { data: AiAgent::WeeklyReview.new(current_tenant).call }
       end
 
       def calendar_test
@@ -246,6 +261,7 @@ module Api
           contact_id: run.contact_id.to_s, contact_name: run.contact&.display_name,
           question: run.trigger_message&.body, reply: run.reply_message&.body,
           rating: run.rating, rating_note: run.rating_note, rated_by_name: run.rated_by&.name,
+          error_category: run.error_category, error_severity: run.error_severity,
           handoff_reason: run.tool_calls.reverse.find { |c| c["name"] == "pasar_a_asesor" }&.dig("arguments", "motivo")
         }
       end
