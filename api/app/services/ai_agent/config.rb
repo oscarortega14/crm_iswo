@@ -87,7 +87,10 @@ module AiAgent
       "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true,
       "post_demo_followup" => true, "post_demo_template_id" => nil, "post_demo_hours" => 2
     }.freeze
-    LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20 }.freeze
+    # per_minute: respuestas por número por minuto; spike_per_minute: mensajes
+    # por minuto (todo el tenant) desde los que se avisa de un pico (§16).
+    LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20, "per_minute" => 5,
+                       "spike_per_minute" => 30 }.freeze
     # RFC-001 v2 del asistente §7 (orientativos hasta validarlos con comercial).
     CRITERIA_DEFAULTS = {
       "cold" => "Curiosidad general, sin norma, sin plazo ni rol de decisión. Acción: nutrir; no pasar a un asesor.",
@@ -158,6 +161,12 @@ module AiAgent
       staff = tenant.users.kept.where(active: true, role: %w[admin manager consultant])
       staff.find_by(id: raw["default_owner_id"]) || staff.where(role: "admin").order(:id).first
     end
+    # Responsable de seguridad (§16): recibe las alertas de incidentes.
+    def security_owner
+      id = raw["security_owner_id"].presence
+      id && tenant.users.kept.where(active: true, role: %w[admin manager]).find_by(id: id)
+    end
+
     def business_info  = raw["business_info"].to_s.strip
     def faq            = raw["faq"].to_s.strip
     def tone           = raw["tone"].presence || DEFAULTS["tone"]
@@ -248,6 +257,14 @@ module AiAgent
         end
 
         next_config["default_owner_id"] = id&.to_s
+      end
+      if attrs.key?("security_owner_id")
+        id = attrs["security_owner_id"].presence
+        if id && !tenant.users.kept.where(active: true, role: %w[admin manager]).exists?(id: id)
+          raise ArgumentError, "El responsable de seguridad debe ser un admin o manager activo."
+        end
+
+        next_config["security_owner_id"] = id&.to_s
       end
       next_config["calendar"] = normalize_calendar(attrs["calendar"]) if attrs.key?("calendar")
       next_config["reminders"] = normalize_reminders(attrs["reminders"]) if attrs.key?("reminders")
@@ -341,7 +358,13 @@ module AiAgent
       raise ArgumentError, "El tope por conversación debe ser un número de tokens." if tokens.nil? || tokens.negative?
       raise ArgumentError, "El presupuesto mensual debe ser un valor en dólares." if budget.nil? || budget.negative?
 
-      { "conversation_tokens" => tokens.clamp(0, 2_000_000), "monthly_budget_usd" => budget.clamp(0, 100_000).round(2) }
+      per_minute = Integer(lim["per_minute"].to_s, exception: false)
+      spike = Integer(lim["spike_per_minute"].to_s, exception: false)
+      raise ArgumentError, "El límite por minuto debe ser un número entero." if per_minute.nil? || per_minute.negative?
+      raise ArgumentError, "El umbral de pico debe ser un número entero." if spike.nil? || spike.negative?
+
+      { "conversation_tokens" => tokens.clamp(0, 2_000_000), "monthly_budget_usd" => budget.clamp(0, 100_000).round(2),
+        "per_minute" => per_minute.clamp(0, 60), "spike_per_minute" => spike.clamp(0, 10_000) }
     end
 
     # Conserva la aprobación solo si la objeción sigue aprobada y su texto no
@@ -500,6 +523,7 @@ module AiAgent
         "consent_required" => consent_required?, "pilot_numbers" => pilot_numbers, "openai_configured" => OpenaiClient.configured?,
         "model" => OpenaiClient.model_name, "defaults" => DEFAULTS,
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
+        "security_owner_id" => security_owner&.id&.to_s, "security_owner_name" => security_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,
         "calendar" => calendar, "calendar_active" => calendar_active?, "reminders" => reminders, "limits" => limits,
         "objections" => objections, "lead_criteria" => lead_criteria, "knowledge" => knowledge, "criteria_defaults" => CRITERIA_DEFAULTS,

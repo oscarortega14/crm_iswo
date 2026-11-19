@@ -32,7 +32,8 @@ module Api
         authorize :ai_agent, :update?
         attrs = params.require(:ai_agent).permit(
           :enabled, :default_owner_id, :consent_required, *AiAgent::Config::TEXT_FIELDS, { pilot_numbers: [] },
-          { limits: %i[conversation_tokens monthly_budget_usd] },
+          :security_owner_id,
+          { limits: %i[conversation_tokens monthly_budget_usd per_minute spike_per_minute] },
           { objections: %i[key trigger response reframe validation_note approved] },
           { lead_criteria: %i[cold warm hot validated] },
           { knowledge: [ :owner_id, :review_days,

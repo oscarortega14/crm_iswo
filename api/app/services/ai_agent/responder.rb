@@ -94,6 +94,7 @@ module AiAgent
 
     def respond_to(message)
       contact = message.contact
+      check_traffic_spike! if @config.active?
       reason = skip_reason(message, contact)
       return log_skip(contact, message, reason) if reason
 
@@ -162,11 +163,42 @@ module AiAgent
       return "mensaje sin texto" unless answerable?(message)
       return "hay un mensaje más reciente" if newer_inbound?(message)
       return "límite diario de respuestas" if contact.ai_agent_runs.where(created_at: 24.hours.ago..).count >= DAILY_LIMIT
+      return "límite de respuestas por minuto" if over_minute_limit?(contact)
 
       nil
     end
 
     def text_of(message) = message.body.to_s.strip
+
+    # Más respuestas que el límite por minuto a este número (§16): no responde
+    # y queda como incidente. El límite 0 lo desactiva.
+    def over_minute_limit?(contact)
+      limit = @config.limits["per_minute"].to_i
+      return false unless limit.positive?
+
+      count = contact.ai_agent_runs.where(created_at: 1.minute.ago..).where.not(status: "skipped").count
+      return false if count < limit
+
+      SecurityAlerts.new(@tenant).record!("rate_limit", contact: contact,
+                                                        metadata: { per_minute: limit, replies: count },
+                                                        body: "#{contact.display_name}: #{count} respuestas en un minuto " \
+                                                              "(límite #{limit}). El asistente dejó de responderle por ahora.")
+      true
+    end
+
+    # Pico de tráfico (§16): mensajes entrantes por minuto en todo el tenant.
+    # Solo avisa; el asistente sigue respondiendo dentro de los demás límites.
+    def check_traffic_spike!
+      threshold = @config.limits["spike_per_minute"].to_i
+      return unless threshold.positive?
+
+      count = @tenant.whatsapp_messages.direction_in.where(created_at: 1.minute.ago..).count
+      return if count < threshold
+
+      SecurityAlerts.new(@tenant).record!("spike", metadata: { messages_per_minute: count, threshold: threshold },
+                                                   body: "#{count} mensajes de WhatsApp en el último minuto (umbral " \
+                                                         "#{threshold}). Revisa si es una campaña o un ataque.")
+    end
 
     # Texto, o un archivo al que se le contesta (no stickers, reacciones ni avisos del sistema).
     def answerable?(message)
@@ -265,6 +297,10 @@ module AiAgent
         if contact
           AuditLogger.record!(tenant: @tenant, user: nil, action: "ai_agent.injection_attempt", entity_type: "Contact",
                               entity_id: contact.id, metadata: { pattern: pattern, whatsapp_message_id: message&.id })
+          SecurityAlerts.new(@tenant).notify!("injection", contact: contact,
+                                                           body: "#{contact.display_name} escribió algo que parece " \
+                                                                 "un intento de cambiar las reglas del asistente " \
+                                                                 "(#{pattern}). Siguió sus reglas; revisa el chat.")
         end
       end
       calls
