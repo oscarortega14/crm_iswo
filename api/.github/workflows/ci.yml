@@ -81,10 +81,12 @@ jobs:
         with:
           bundler-cache: true
 
+      # Las pruebas del proyecto están en spec/ (RSpec); test/ no existe, así que
+      # `bin/rails test` corría 0 pruebas y el job salía verde sin probar nada.
       - name: Run tests
         env:
           RAILS_ENV: test
           DATABASE_URL: postgres://postgres:postgres@localhost:5432
           # RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
           # REDIS_URL: redis://localhost:6379/0
-        run: bin/rails db:test:prepare test
+        run: bin/rails db:test:prepare && bundle exec rspec
