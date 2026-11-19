@@ -32,13 +32,14 @@ module Api
         attrs = params.require(:ai_agent).permit(
           :enabled, :default_owner_id, :consent_required, *AiAgent::Config::TEXT_FIELDS, { pilot_numbers: [] },
           { limits: %i[conversation_tokens monthly_budget_usd] },
+          { objections: %i[key trigger response reframe validation_note approved] },
           calendar: [ :calendar_id, :duration_minutes, :start_time, :end_time, :min_notice_hours, :max_days_ahead,
                       :location, { work_days: [] } ],
           reminders: [ :whatsapp_template_id, :no_show_template_id, :email_enabled, :staff_offset_minutes,
                        :daily_summary, :no_show_followup, { client_offsets: [] } ]
         )
         was_enabled = agent_config.enabled?
-        agent_config.update!(attrs)
+        agent_config.update!(attrs, user: current_user)
         # Al encender: no meterse en conversaciones que un asesor ya lleva a mano.
         paused = 0
         if !was_enabled && current_tenant.reload.ai_agent_config.enabled? &&

@@ -618,6 +618,38 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  describe "objeciones (RFC §6 y §18)" do
+    def system_prompt
+      client = FakeOpenaiClient.new({ content: "Entiendo" })
+      described_class.call(message: inbound("Es muy caro"), client: client)
+      client.requests.first[:messages].first[:content]
+    end
+
+    it "solo pasa al modelo las aprobadas por dirección" do
+      tenant.ai_agent_config.update!(objections: [
+        { key: "caro", trigger: "Es caro", response: "Incluye implementación y soporte.", reframe: "¿Cuánto te cuesta hoy?", approved: true },
+        { key: "excel", trigger: "Ya usamos Excel", response: "Más de 100 módulos.", approved: false }
+      ])
+      prompt = system_prompt
+      expect(prompt).to include("respuestas aprobadas por dirección", "«Es caro»", "Incluye implementación y soporte.",
+                                "¿Cuánto te cuesta hoy?")
+      expect(prompt).not_to include("Más de 100 módulos")
+    end
+
+    it "sin aprobadas no agrega la sección (las del RFC por defecto no llegan al modelo)" do
+      expect(system_prompt).not_to include("respuestas aprobadas por dirección", "costos ocultos")
+    end
+
+    it "un precio de una objeción aprobada no lo bloquea el filtro" do
+      tenant.ai_agent_config.update!(objections: [
+        { key: "caro", trigger: "Es caro", response: "El plan básico cuesta $1.200.000 al año.", approved: true }
+      ])
+      client = FakeOpenaiClient.new({ content: "El plan básico cuesta $1.200.000 al año." })
+      result = described_class.call(message: inbound("Es caro"), client: client)
+      expect(result.status).to eq("replied")
+    end
+  end
+
   describe "fechas que no coinciden" do
     around { |example| travel_to(Time.zone.local(2026, 11, 4, 15, 0)) { example.run } }
 

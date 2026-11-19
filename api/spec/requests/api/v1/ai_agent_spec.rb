@@ -187,6 +187,61 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     end
   end
 
+  describe "objeciones aprobadas por dirección (RFC §6 y §18)" do
+    def save_objections(list, user: admin, reason: nil)
+      patch "/api/v1/ai_agent", headers: auth_headers(user),
+            params: { ai_agent: { objections: list }, change_reason: reason }.to_json
+    end
+
+    it "sin guardar trae las cinco del RFC sin aprobar" do
+      get "/api/v1/ai_agent", headers: auth_headers(manager)
+      objections = json.dig("data", "objections")
+      expect(objections.map { |o| o["trigger"] }).to eq([ "Es caro", "Ya usamos Excel", "Ya tenemos otro software",
+                                                         "No es el momento", "Lo tengo que consultar" ])
+      expect(objections.pluck("approved_at")).to all(be_nil)
+      expect(objections.first["validation_note"]).to include("§18")
+    end
+
+    it "aprobar registra quién y cuándo; editar el texto quita la aprobación; versión con motivo" do
+      patch "/api/v1/ai_agent", headers: auth_headers(admin), params: { ai_agent: { business_info: "ISO 9001" } }.to_json
+      save_objections([ { key: "caro", trigger: "Es caro", response: "Incluye implementación.", approved: true } ],
+                      reason: "Frank aprobó por correo")
+      expect(response).to have_http_status(:ok)
+      caro = json.dig("data", "objections").first
+      expect(caro).to include("key" => "caro", "approved_by_name" => admin.name)
+      expect(caro["approved_at"]).to be_present
+
+      version = AiAgentConfigVersion.recent.first
+      expect(version.changed_fields).to include("objections")
+      expect(version.reason).to eq("Frank aprobó por correo")
+      expect(version.content["objections"]).to include("«Es caro» → Incluye implementación.", admin.name)
+
+      # Guardar igual conserva la aprobación original.
+      travel 1.hour do
+        save_objections([ { key: "caro", trigger: "Es caro", response: "Incluye implementación.", approved: true } ])
+        expect(json.dig("data", "objections", 0, "approved_at")).to eq(caro["approved_at"])
+      end
+
+      save_objections([ { key: "caro", trigger: "Es caro", response: "Incluye todo.", approved: false } ])
+      expect(json.dig("data", "objections", 0, "approved_at")).to be_nil
+    end
+
+    it "valida: texto obligatorio y largo máximo; manager no cambia" do
+      save_objections([ { trigger: "Es caro", response: "" } ])
+      expect(response).to have_http_status(:unprocessable_content)
+      save_objections([ { trigger: "Es caro", response: "x" * 2_001 } ])
+      expect(response).to have_http_status(:unprocessable_content)
+      save_objections([ { trigger: "Es caro", response: "Vale la pena" } ], user: manager)
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "se pueden quitar todas" do
+      save_objections([])
+      expect(response).to have_http_status(:ok)
+      expect(json.dig("data", "objections")).to eq([])
+    end
+  end
+
   describe "trazabilidad: versiones de las instrucciones (RFC §13 y §17)" do
     it "cada cambio de instrucciones crea una versión con quién, cuándo, campos y motivo" do
       patch "/api/v1/ai_agent", headers: auth_headers(admin),

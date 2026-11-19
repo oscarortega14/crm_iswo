@@ -22,6 +22,12 @@ module AiAgent
   #                      ellos; vacío = responde a todos
   #   limits           — topes de costo (AiAgent::Budget): conversation_tokens
   #                      (por contacto en 24 h) y monthly_budget_usd; 0 = sin tope
+  #   objections       — respuestas a objeciones (RFC-001 v2 del asistente §6 y
+  #                      §18): [{ key, trigger, response, reframe, validation_note,
+  #                      approved_at, approved_by_id, approved_by_name }]. Solo
+  #                      las aprobadas por dirección llegan al asistente. Si el
+  #                      texto cambia, la aprobación anterior no vale: queda sin
+  #                      aprobar o aprobada de nuevo por quien guarda.
   #
   # Agenda (fase 2, AiAgent::Scheduler) en settings["ai_agent"]["calendar"]:
   #   calendar_id, duration_minutes, work_days (0=domingo…6), start_time,
@@ -68,6 +74,39 @@ module AiAgent
       "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true
     }.freeze
     LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20 }.freeze
+    # Las cinco objeciones del RFC-001 v2 del asistente §6, sin aprobar: llevan
+    # afirmaciones del §18 que dirección debe confirmar por escrito.
+    DEFAULT_OBJECTIONS = [
+      { "key" => "caro", "trigger" => "Es caro",
+        "response" => "En SIG ISWO + IA somos la mejor opción porque no tenemos costos ocultos. Incluimos todo " \
+                      "lo que necesitas: usuarios, sedes y almacenamiento ilimitados, implementación, capacitación, " \
+                      "acompañamiento en auditorías y soporte humano profesional, en tiempo real y programado.",
+        "reframe" => "¿Cuánto tiempo y dinero le cuesta hoy a tu organización preparar cada auditoría a mano?",
+        "validation_note" => "§18: «sin costos ocultos», «usuarios, sedes y almacenamiento ilimitados» y " \
+                             "«soporte humano en tiempo real y programado»." },
+      { "key" => "excel", "trigger" => "Ya usamos Excel",
+        "response" => "Migramos tu información y automatizamos indicadores, riesgos, planes de mejora y todo lo " \
+                      "necesario para superar auditorías, con más de 100 módulos disponibles.",
+        "reframe" => "¿Cuántas horas al mes dedica tu equipo a consolidar esos archivos?",
+        "validation_note" => "§18: «más de 100 módulos disponibles» (número exacto y vigencia)." },
+      { "key" => "otro_software", "trigger" => "Ya tenemos otro software",
+        "response" => "Muchos de nuestros clientes llegaron desde otros softwares. SIG ISWO + IA ofrece " \
+                      "inteligencia artificial integrada, soporte humano en tiempo real y ahorro real: usuarios y " \
+                      "sedes ilimitados.",
+        "reframe" => "¿Qué le falta hoy a tu software actual?",
+        "validation_note" => "§18: «muchos de nuestros clientes llegaron desde otros softwares» (con datos del " \
+                             "CRM), «soporte en tiempo real» e «ilimitados»." },
+      { "key" => "no_es_el_momento", "trigger" => "No es el momento",
+        "response" => "Pregunta cuándo es su próxima auditoría y ofrece una demo sin compromiso para planear con " \
+                      "tiempo.",
+        "reframe" => "", "validation_note" => "" },
+      { "key" => "consultar", "trigger" => "Lo tengo que consultar",
+        "response" => "Ofrece agendar la demo con quien decide o enviar información resumida para compartir.",
+        "reframe" => "", "validation_note" => "" }
+    ].freeze
+    OBJECTION_FIELDS = %w[trigger response reframe validation_note].freeze
+    OBJECTION_LIMITS = { "trigger" => 200, "response" => 2_000, "reframe" => 500, "validation_note" => 500 }.freeze
+    MAX_OBJECTIONS = 20
     CLIENT_OFFSET_OPTIONS = [ 48, 24, 4, 2, 1 ].freeze
     MAX_PILOT_NUMBERS = 20
     TIME_FORMAT = /\A([01]\d|2[0-3]):[0-5]\d\z/
@@ -124,6 +163,16 @@ module AiAgent
       LIMIT_DEFAULTS.merge((raw["limits"] || {}).compact)
     end
 
+    # Sin guardar nunca: las del RFC, sin aprobar.
+    def objections
+      raw.key?("objections") ? Array(raw["objections"]) : DEFAULT_OBJECTIONS.map(&:dup)
+    end
+
+    # Las únicas que el asistente usa (RFC §18: solo tras validarlas por escrito).
+    def approved_objections
+      objections.select { |o| o["approved_at"].present? && o["response"].present? }
+    end
+
     # Plantilla aprobada (o sin sincronizar) del catálogo, o nil.
     def reminder_template(key = "whatsapp_template_id")
       id = reminders[key]
@@ -133,8 +182,10 @@ module AiAgent
     # La agenda funciona: hay calendario y cuenta de servicio de Google.
     def calendar_active? = calendar["calendar_id"].present? && GoogleCalendar.configured?
 
-    def update!(attrs)
-      attrs = attrs.to_h.stringify_keys
+    # user: quien guarda; queda como responsable de las objeciones que apruebe.
+    # Acepta un hash (params) o claves sueltas: update!(enabled: true).
+    def update!(attrs = {}, user: nil, **fields)
+      attrs = attrs.to_h.merge(fields).stringify_keys
       next_config = raw.dup
       if attrs.key?("default_owner_id")
         id = attrs["default_owner_id"].presence
@@ -148,6 +199,7 @@ module AiAgent
       next_config["reminders"] = normalize_reminders(attrs["reminders"]) if attrs.key?("reminders")
       next_config["pilot_numbers"] = normalize_pilot_numbers(attrs["pilot_numbers"]) if attrs.key?("pilot_numbers")
       next_config["limits"] = normalize_limits(attrs["limits"]) if attrs.key?("limits")
+      next_config["objections"] = normalize_objections(attrs["objections"], user) if attrs.key?("objections")
       next_config["enabled"] = ActiveModel::Type::Boolean.new.cast(attrs["enabled"]) == true if attrs.key?("enabled")
       if attrs.key?("consent_required")
         next_config["consent_required"] = ActiveModel::Type::Boolean.new.cast(attrs["consent_required"]) == true
@@ -236,6 +288,37 @@ module AiAgent
       { "conversation_tokens" => tokens.clamp(0, 2_000_000), "monthly_budget_usd" => budget.clamp(0, 100_000).round(2) }
     end
 
+    # Conserva la aprobación solo si la objeción sigue aprobada y su texto no
+    # cambió: lo aprobado es exactamente lo que dirección leyó.
+    def normalize_objections(input, user)
+      list = Array(input).map { |o| o.respond_to?(:to_unsafe_h) ? o.to_unsafe_h : o.to_h }.map(&:stringify_keys)
+      raise ArgumentError, "Máximo #{MAX_OBJECTIONS} objeciones." if list.size > MAX_OBJECTIONS
+
+      previous = objections.index_by { |o| o["key"] }
+      bool = ActiveModel::Type::Boolean.new
+      list.filter_map do |item|
+        entry = OBJECTION_FIELDS.index_with { |f| item[f].to_s.strip }
+        next if entry.values.all?(&:blank?)
+
+        OBJECTION_LIMITS.each do |field, max|
+          raise ArgumentError, "El texto de la objeción «#{entry['trigger'].truncate(40)}» es demasiado largo." if entry[field].length > max
+        end
+        raise ArgumentError, "Cada objeción necesita lo que dice el cliente y la respuesta." if entry["trigger"].blank? || entry["response"].blank?
+
+        key = item["key"].to_s.strip.presence&.gsub(/[^a-z0-9_-]/i, "")&.first(40).presence || SecureRandom.hex(4)
+        before = previous[key]
+        approval =
+          if !bool.cast(item["approved"])
+            {}
+          elsif before && before["approved_at"].present? && OBJECTION_FIELDS.all? { |f| before[f].to_s == entry[f] }
+            before.slice("approved_at", "approved_by_id", "approved_by_name")
+          else
+            { "approved_at" => Time.current.iso8601, "approved_by_id" => user&.id&.to_s, "approved_by_name" => user&.name }
+          end
+        { "key" => key }.merge(entry).merge(approval)
+      end.uniq { |o| o["key"] }
+    end
+
     def normalize_reminders(input)
       input = (input || {}).to_h.stringify_keys.slice(*REMINDER_DEFAULTS.keys)
       rem = reminders.merge(input)
@@ -256,7 +339,18 @@ module AiAgent
     # Lo que cambia las respuestas del asistente: textos efectivos (con los
     # valores por defecto) y si pide autorización. Base de AiAgentConfigVersion.
     def version_content
-      TEXT_FIELDS.index_with { |field| public_send(field) }.merge("consent_required" => consent_required?)
+      TEXT_FIELDS.index_with { |field| public_send(field) }
+                 .merge("consent_required" => consent_required?, "objections" => objections_text)
+    end
+
+    # Texto legible de las objeciones aprobadas para el historial de versiones
+    # (el asistente solo ve estas; las demás no cambian sus respuestas).
+    def objections_text
+      approved_objections.map do |o|
+        line = "«#{o['trigger']}» → #{o['response']}"
+        line += " Pregunta: #{o['reframe']}" if o["reframe"].present?
+        "#{line} (aprobada por #{o['approved_by_name'] || 'sin nombre'}, #{o['approved_at'].to_s.first(10)})"
+      end.join("\n")
     end
 
     def as_json(*)
@@ -270,6 +364,7 @@ module AiAgent
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,
         "calendar" => calendar, "calendar_active" => calendar_active?, "reminders" => reminders, "limits" => limits,
+        "objections" => objections,
         "google_configured" => GoogleCalendar.configured?,
         "service_account_email" => GoogleCalendar.service_account_email
       }

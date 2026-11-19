@@ -395,6 +395,7 @@ module AiAgent
         resuelve su duda y propón el siguiente paso que corresponde a su etapa, sin presionar y sin repetir una
         propuesta que ya rechazó.
         #{@config.sales_process}
+        #{objections_instructions}
 
         # Calificar
         Averigua de forma natural (sin interrogar): #{@config.qualification}
@@ -501,6 +502,25 @@ module AiAgent
       @scheduler = @config.calendar_active? ? Scheduler.new(@tenant) : nil
     end
 
+    # RFC-001 v2 del asistente §6 y §18: solo las respuestas que dirección
+    # aprobó en Ajustes; sin aprobadas, el asistente responde en forma genérica
+    # con la información del negocio.
+    def objections_instructions
+      approved = @config.approved_objections
+      return "" if approved.empty?
+
+      lines = approved.map do |o|
+        line = "- Si dice «#{o['trigger']}» (o algo parecido): #{o['response']}"
+        o["reframe"].present? ? "#{line} Luego pregúntale: #{o['reframe']}" : line
+      end
+      <<~TEXT
+        # Objeciones: respuestas aprobadas por dirección
+        Úsalas con tus palabras, sin agregar cifras, promesas ni afirmaciones que no estén aquí o en la
+        información del negocio.
+        #{lines.join("\n")}
+      TEXT
+    end
+
     def scheduling_instructions
       if scheduler
         minutes = @config.calendar["duration_minutes"]
@@ -556,7 +576,7 @@ module AiAgent
     # frase bloqueada queda en el registro para revisar la información.
     def guard_prices(reply, tools, calls, chat)
       finding = PriceGuard.check(
-        reply, approved: [ @config.business_info, @config.faq, @config.sales_process ],
+        reply, approved: [ @config.business_info, @config.faq, @config.sales_process, @config.objections_text ],
                client_texts: chat.select { |m| m[:role] == "user" }.map { |m| m[:content] }
       )
       return reply unless finding
