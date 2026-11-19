@@ -16,6 +16,8 @@ module Api
     #                                               (admin/manager; consultor en sus chats)
     #   POST  /api/v1/ai_agent/runs/:id/review      { note } marcar revisada (admin/manager)
     #   GET   /api/v1/ai_agent/weekly_review        revisión semanal: tasas y muestra de 30 chats (admin/manager)
+    #   GET   /api/v1/ai_agent/key_rotations        fecha de rotación de cada clave (admin/manager)
+    #   POST  /api/v1/ai_agent/key_rotations        { key, rotated_on } registrar rotación (admin)
     #   POST  /api/v1/ai_agent/chats     pausar / reanudar el asistente en todos los chats (admin)
     #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google (admin)
     #   GET   /api/v1/ai_agent/appointments             próximas citas (admin/manager)
@@ -137,6 +139,21 @@ module Api
       def weekly_review
         authorize :ai_agent, :review?
         render json: { data: AiAgent::WeeklyReview.new(current_tenant).call }
+      end
+
+      def key_rotations
+        authorize :ai_agent, :key_rotations?
+        render json: { data: AiAgent::KeyRotations.new(current_tenant).list }
+      end
+
+      # body: { key, rotated_on: "AAAA-MM-DD" }
+      def rotate_key
+        authorize :ai_agent, :rotate_key?
+        rotations = AiAgent::KeyRotations.new(current_tenant)
+        rotations.record!(params.require(:key).to_s, on: params.require(:rotated_on), user: current_user)
+        render json: { data: rotations.list }
+      rescue ArgumentError => e
+        render json: { error: "invalid", message: e.message }, status: :unprocessable_content
       end
 
       def calendar_test

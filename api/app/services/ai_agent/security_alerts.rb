@@ -48,8 +48,6 @@ module AiAgent
       end
     end
 
-    private
-
     def recipients
       owner = @config.security_owner
       owner ? [ owner ] : @tenant.users.active.where(role: "admin").to_a

@@ -148,6 +148,12 @@ module AiAgent
 
     def raw = (tenant.settings || {})["ai_agent"] || {}
 
+    # Datos operativos que no son instrucciones (no crean versión), p. ej. las
+    # fechas de rotación de claves.
+    def update_raw!(values)
+      tenant.update!(settings: (tenant.settings || {}).merge("ai_agent" => raw.merge(values.stringify_keys)))
+    end
+
     def enabled? = ActiveModel::Type::Boolean.new.cast(raw["enabled"]) == true
 
     # Puede responder de verdad: activado, con información del negocio y clave de OpenAI.

@@ -38,6 +38,12 @@ shared: &shared
     queue: low
     schedule: at 7am every day
 
+  # Claves del asistente IA por rotar (RFC §16), los lunes.
+  key_rotation_reminder_job:
+    class: KeyRotationReminderJob
+    queue: low
+    schedule: every monday at 8am
+
   temperature_decay_job:
     class: TemperatureDecayJob
     queue: low

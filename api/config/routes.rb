@@ -216,6 +216,8 @@ Rails.application.routes.draw do
         get  "versions/:id", action: :version, as: :version
         get  :review # cola de revisión semanal
         get  :weekly_review # tasas de la semana y muestra de conversaciones (§17)
+        get  :key_rotations # fecha de la última rotación de cada clave (§16)
+        post :key_rotations, action: :rotate_key
         post "runs/:id/rating", action: :rate_run, as: :rate_run
         post "runs/:id/review", action: :review_run, as: :review_run
         post :chats # { paused: true|false } — pausar / reanudar en todos los chats

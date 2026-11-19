@@ -23,6 +23,9 @@ class AiAgentPolicy < ApplicationPolicy
   # agrega casos de regresión desde la cola; solo admin los borra.
   def evals?          = manager_or_admin?
   def run_evals?      = admin?
+  # Rotación de claves (§16): manager la consulta; admin registra la fecha.
+  def key_rotations?  = manager_or_admin?
+  def rotate_key?     = admin?
   def add_eval_case?  = manager_or_admin?
   def delete_eval_case? = admin?
 end
