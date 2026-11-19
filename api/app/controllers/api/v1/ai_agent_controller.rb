@@ -34,6 +34,8 @@ module Api
           { limits: %i[conversation_tokens monthly_budget_usd] },
           { objections: %i[key trigger response reframe validation_note approved] },
           { lead_criteria: %i[cold warm hot validated] },
+          { knowledge: [ :owner_id, :review_days,
+                         { sections: AiAgent::Config::KNOWLEDGE_SECTIONS.index_with { %i[source validated revalidate] } } ] },
           calendar: [ :calendar_id, :duration_minutes, :start_time, :end_time, :min_notice_hours, :max_days_ahead,
                       :location, { work_days: [] } ],
           reminders: [ :whatsapp_template_id, :no_show_template_id, :email_enabled, :staff_offset_minutes,

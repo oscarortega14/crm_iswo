@@ -187,6 +187,49 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     end
   end
 
+  describe "base de conocimiento: responsable, fuente y validación (RFC §10)" do
+    def save(attrs)
+      patch "/api/v1/ai_agent", headers: auth_headers(admin), params: { ai_agent: attrs }.to_json
+    end
+
+    it "sin validar al inicio; validar registra quién y cuándo; cambiar el texto borra la validación" do
+      save(business_info: "ISO 9001")
+      expect(json.dig("data", "knowledge", "sections", "business_info")).to include("validated_at" => nil, "stale" => true)
+
+      save(knowledge: { owner_id: manager.id, sections: { business_info: { source: "Brochure 2026", validated: true } } })
+      expect(response).to have_http_status(:ok)
+      knowledge = json.dig("data", "knowledge")
+      expect(knowledge).to include("owner_id" => manager.id.to_s, "owner_name" => manager.name, "review_days" => 90)
+      expect(knowledge.dig("sections", "business_info")).to include("source" => "Brochure 2026",
+                                                                    "validated_by_name" => admin.name, "stale" => false)
+      expect(AiAgentConfigVersion.recent.first.content["knowledge"])
+        .to include("Responsable: #{manager.name}", "fuente Brochure 2026; validada el")
+
+      # Otro apartado cambia: la información del negocio sigue validada.
+      save(faq: "¿Demo? Sin costo.")
+      expect(json.dig("data", "knowledge", "sections", "business_info", "validated_at")).to be_present
+
+      save(business_info: "ISO 9001 y 14001")
+      expect(json.dig("data", "knowledge", "sections", "business_info")).to include("validated_at" => nil,
+                                                                                    "source" => "Brochure 2026")
+    end
+
+    it "vence a los días de revisión; «revalidar» renueva la fecha" do
+      save(business_info: "ISO 9001", knowledge: { review_days: 30, sections: { business_info: { validated: true } } })
+      travel 31.days do
+        get "/api/v1/ai_agent", headers: auth_headers(admin)
+        expect(json.dig("data", "knowledge", "sections", "business_info", "stale")).to be(true)
+        save(knowledge: { sections: { business_info: { validated: true, revalidate: true } } })
+        expect(json.dig("data", "knowledge", "sections", "business_info", "stale")).to be(false)
+      end
+    end
+
+    it "el responsable debe ser un usuario activo" do
+      save(knowledge: { owner_id: SecureRandom.uuid })
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+  end
+
   describe "criterios de calificación (RFC §7)" do
     def save_criteria(attrs, user: admin)
       patch "/api/v1/ai_agent", headers: auth_headers(user), params: { ai_agent: { lead_criteria: attrs } }.to_json

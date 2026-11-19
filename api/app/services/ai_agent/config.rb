@@ -22,6 +22,12 @@ module AiAgent
   #                      ellos; vacío = responde a todos
   #   limits           — topes de costo (AiAgent::Budget): conversation_tokens
   #                      (por contacto en 24 h) y monthly_budget_usd; 0 = sin tope
+  #   knowledge        — base de conocimiento (RFC-001 v2 del asistente §10 y
+  #                      §15): { owner_id, review_days, sections: { business_info
+  #                      | faq | sales_process => { source, validated_at,
+  #                      validated_by_name } } }. Responsable, fuente y fecha de
+  #                      validación por apartado; cambiar el texto de un
+  #                      apartado borra su validación.
   #   lead_criteria    — criterios de frío / tibio / caliente (RFC-001 v2 del
   #                      asistente §7): { cold, warm, hot, validated_at,
   #                      validated_by_name }. Se usan siempre; «validated_*»
@@ -87,6 +93,9 @@ module AiAgent
                 "asesor de inmediato, sin cortar la conversación."
     }.freeze
     CRITERIA_LEVELS = CRITERIA_DEFAULTS.keys.freeze
+    KNOWLEDGE_SECTIONS = %w[business_info faq sales_process].freeze
+    KNOWLEDGE_REVIEW_DAYS = 90
+    SOURCE_MAX_LENGTH = 500
     CRITERIA_MAX_LENGTH = 1_000
     # Las cinco objeciones del RFC-001 v2 del asistente §6, sin aprobar: llevan
     # afirmaciones del §18 que dirección debe confirmar por escrito.
@@ -177,6 +186,28 @@ module AiAgent
       LIMIT_DEFAULTS.merge((raw["limits"] || {}).compact)
     end
 
+    # Responsable, fuente y validación de cada apartado. «stale»: nunca
+    # validado o validado hace más de review_days.
+    def knowledge
+      saved = raw["knowledge"] || {}
+      review_days = (saved["review_days"].presence || KNOWLEDGE_REVIEW_DAYS).to_i
+      owner = knowledge_owner
+      sections = KNOWLEDGE_SECTIONS.index_with do |section|
+        entry = (saved.dig("sections", section) || {}).slice("source", "validated_at", "validated_by_name")
+        validated_at = Time.zone.parse(entry["validated_at"].to_s) if entry["validated_at"].present?
+        { "source" => entry["source"].to_s, "validated_at" => entry["validated_at"],
+          "validated_by_name" => entry["validated_by_name"],
+          "stale" => validated_at.nil? || validated_at < review_days.days.ago }
+      end
+      { "owner_id" => owner&.id&.to_s, "owner_name" => owner&.name, "review_days" => review_days,
+        "sections" => sections }
+    end
+
+    def knowledge_owner
+      id = raw.dig("knowledge", "owner_id")
+      id.present? ? tenant.users.kept.where(active: true).find_by(id: id) : nil
+    end
+
     def lead_criteria
       saved = raw["lead_criteria"] || {}
       CRITERIA_DEFAULTS.to_h { |level, text| [ level, saved[level].presence || text ] }
@@ -233,6 +264,7 @@ module AiAgent
 
         next_config[field] = value
       end
+      next_config["knowledge"] = normalize_knowledge(attrs["knowledge"], next_config, user)
       if next_config["enabled"] && next_config["business_info"].to_s.strip.blank?
         raise ArgumentError, "Para activar el asistente primero escribe la información del negocio."
       end
@@ -340,6 +372,47 @@ module AiAgent
       end.uniq { |o| o["key"] }
     end
 
+    # Un apartado cuyo texto cambió pierde su validación, salvo que en el mismo
+    # guardado se valide de nuevo (queda a nombre de quien guarda).
+    def normalize_knowledge(input, next_config, user)
+      saved = (raw["knowledge"] || {}).deep_dup
+      changed = KNOWLEDGE_SECTIONS.select { |section| next_config[section].to_s != raw[section].to_s }
+      return saved.presence if input.nil? && changed.empty?
+
+      input = input.respond_to?(:to_unsafe_h) ? input.to_unsafe_h : input.to_h
+      input = input.deep_stringify_keys
+      if input.key?("owner_id")
+        id = input["owner_id"].presence
+        raise ArgumentError, "El responsable no existe o no está activo." if id && !tenant.users.kept.where(active: true).exists?(id: id)
+
+        saved["owner_id"] = id&.to_s
+      end
+      saved["review_days"] = input["review_days"].to_i.clamp(7, 730) if input["review_days"].present?
+
+      sections = saved["sections"] || {}
+      bool = ActiveModel::Type::Boolean.new
+      KNOWLEDGE_SECTIONS.each do |section|
+        entry = (sections[section] || {}).dup
+        given = input.dig("sections", section)
+        if given
+          source = given["source"].to_s.strip
+          raise ArgumentError, "La fuente es demasiado larga." if source.length > SOURCE_MAX_LENGTH
+
+          entry["source"] = source
+        end
+        validate_now = given && bool.cast(given["validated"])
+        if given && !validate_now
+          entry.except!("validated_at", "validated_by_name")
+        elsif changed.include?(section) && !validate_now
+          entry.except!("validated_at", "validated_by_name")
+        elsif validate_now && (entry["validated_at"].blank? || changed.include?(section) || given["revalidate"])
+          entry.merge!("validated_at" => Time.current.iso8601, "validated_by_name" => user&.name)
+        end
+        sections[section] = entry
+      end
+      saved.merge("sections" => sections)
+    end
+
     # La marca «validados con comercial» se conserva solo si los textos no
     # cambiaron; si cambian, queda validado por quien guarda o sin validar.
     def normalize_criteria(input, user)
@@ -383,7 +456,20 @@ module AiAgent
     def version_content
       TEXT_FIELDS.index_with { |field| public_send(field) }
                  .merge("consent_required" => consent_required?, "objections" => objections_text,
-                        "lead_criteria" => criteria_text)
+                        "lead_criteria" => criteria_text, "knowledge" => knowledge_text)
+    end
+
+    # Responsable y, por apartado, fuente y validación (RFC §10).
+    LABELS = { "business_info" => "Información del negocio", "faq" => "Preguntas frecuentes",
+               "sales_process" => "Proceso comercial" }.freeze
+    def knowledge_text
+      k = knowledge
+      lines = [ "Responsable: #{k['owner_name'] || 'sin definir'}" ]
+      k["sections"].each do |section, entry|
+        validated = entry["validated_at"] ? "validada el #{entry['validated_at'].to_s.first(10)} por #{entry['validated_by_name'] || 'sin nombre'}" : "sin validar"
+        lines << "#{LABELS[section]}: fuente #{entry['source'].presence || 'sin indicar'}; #{validated}"
+      end
+      lines.join("\n")
     end
 
     def criteria_text
@@ -412,7 +498,7 @@ module AiAgent
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,
         "calendar" => calendar, "calendar_active" => calendar_active?, "reminders" => reminders, "limits" => limits,
-        "objections" => objections, "lead_criteria" => lead_criteria, "criteria_defaults" => CRITERIA_DEFAULTS,
+        "objections" => objections, "lead_criteria" => lead_criteria, "knowledge" => knowledge, "criteria_defaults" => CRITERIA_DEFAULTS,
         "google_configured" => GoogleCalendar.configured?,
         "service_account_email" => GoogleCalendar.service_account_email
       }
