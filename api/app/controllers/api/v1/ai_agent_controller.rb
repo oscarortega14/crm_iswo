@@ -33,6 +33,7 @@ module Api
           :enabled, :default_owner_id, :consent_required, *AiAgent::Config::TEXT_FIELDS, { pilot_numbers: [] },
           { limits: %i[conversation_tokens monthly_budget_usd] },
           { objections: %i[key trigger response reframe validation_note approved] },
+          { lead_criteria: %i[cold warm hot validated] },
           calendar: [ :calendar_id, :duration_minutes, :start_time, :end_time, :min_notice_hours, :max_days_ahead,
                       :location, { work_days: [] } ],
           reminders: [ :whatsapp_template_id, :no_show_template_id, :email_enabled, :staff_offset_minutes,

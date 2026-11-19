@@ -22,6 +22,11 @@ module AiAgent
   #                      ellos; vacío = responde a todos
   #   limits           — topes de costo (AiAgent::Budget): conversation_tokens
   #                      (por contacto en 24 h) y monthly_budget_usd; 0 = sin tope
+  #   lead_criteria    — criterios de frío / tibio / caliente (RFC-001 v2 del
+  #                      asistente §7): { cold, warm, hot, validated_at,
+  #                      validated_by_name }. Se usan siempre; «validated_*»
+  #                      registra que comercial los revisó (se borra si cambia
+  #                      un texto).
   #   objections       — respuestas a objeciones (RFC-001 v2 del asistente §6 y
   #                      §18): [{ key, trigger, response, reframe, validation_note,
   #                      approved_at, approved_by_id, approved_by_name }]. Solo
@@ -74,6 +79,15 @@ module AiAgent
       "email_enabled" => true, "staff_offset_minutes" => 60, "daily_summary" => true, "no_show_followup" => true
     }.freeze
     LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20 }.freeze
+    # RFC-001 v2 del asistente §7 (orientativos hasta validarlos con comercial).
+    CRITERIA_DEFAULTS = {
+      "cold" => "Curiosidad general, sin norma, sin plazo ni rol de decisión. Acción: nutrir; no pasar a un asesor.",
+      "warm" => "Necesidad clara o norma vigente, pero sin plazo ni decisor. Acción: registrar y ofrecer la demo.",
+      "hot"  => "Necesidad, decisor o plazo definido (por ejemplo, una auditoría próxima). Acción: avisar al " \
+                "asesor de inmediato, sin cortar la conversación."
+    }.freeze
+    CRITERIA_LEVELS = CRITERIA_DEFAULTS.keys.freeze
+    CRITERIA_MAX_LENGTH = 1_000
     # Las cinco objeciones del RFC-001 v2 del asistente §6, sin aprobar: llevan
     # afirmaciones del §18 que dirección debe confirmar por escrito.
     DEFAULT_OBJECTIONS = [
@@ -163,6 +177,12 @@ module AiAgent
       LIMIT_DEFAULTS.merge((raw["limits"] || {}).compact)
     end
 
+    def lead_criteria
+      saved = raw["lead_criteria"] || {}
+      CRITERIA_DEFAULTS.to_h { |level, text| [ level, saved[level].presence || text ] }
+                       .merge(saved.slice("validated_at", "validated_by_name"))
+    end
+
     # Sin guardar nunca: las del RFC, sin aprobar.
     def objections
       raw.key?("objections") ? Array(raw["objections"]) : DEFAULT_OBJECTIONS.map(&:dup)
@@ -200,6 +220,7 @@ module AiAgent
       next_config["pilot_numbers"] = normalize_pilot_numbers(attrs["pilot_numbers"]) if attrs.key?("pilot_numbers")
       next_config["limits"] = normalize_limits(attrs["limits"]) if attrs.key?("limits")
       next_config["objections"] = normalize_objections(attrs["objections"], user) if attrs.key?("objections")
+      next_config["lead_criteria"] = normalize_criteria(attrs["lead_criteria"], user) if attrs.key?("lead_criteria")
       next_config["enabled"] = ActiveModel::Type::Boolean.new.cast(attrs["enabled"]) == true if attrs.key?("enabled")
       if attrs.key?("consent_required")
         next_config["consent_required"] = ActiveModel::Type::Boolean.new.cast(attrs["consent_required"]) == true
@@ -319,6 +340,27 @@ module AiAgent
       end.uniq { |o| o["key"] }
     end
 
+    # La marca «validados con comercial» se conserva solo si los textos no
+    # cambiaron; si cambian, queda validado por quien guarda o sin validar.
+    def normalize_criteria(input, user)
+      input = (input.respond_to?(:to_unsafe_h) ? input.to_unsafe_h : input.to_h).stringify_keys
+      texts = CRITERIA_LEVELS.to_h { |level| [ level, input[level].to_s.strip ] }
+      raise ArgumentError, "Escribe el criterio de cada nivel." if texts.values.any?(&:blank?)
+      raise ArgumentError, "El criterio es demasiado largo." if texts.values.any? { |t| t.length > CRITERIA_MAX_LENGTH }
+
+      before = lead_criteria
+      unchanged = CRITERIA_LEVELS.all? { |level| before[level] == texts[level] }
+      validation =
+        if !ActiveModel::Type::Boolean.new.cast(input["validated"])
+          {}
+        elsif unchanged && before["validated_at"].present?
+          before.slice("validated_at", "validated_by_name")
+        else
+          { "validated_at" => Time.current.iso8601, "validated_by_name" => user&.name }
+        end
+      texts.merge(validation)
+    end
+
     def normalize_reminders(input)
       input = (input || {}).to_h.stringify_keys.slice(*REMINDER_DEFAULTS.keys)
       rem = reminders.merge(input)
@@ -340,7 +382,13 @@ module AiAgent
     # valores por defecto) y si pide autorización. Base de AiAgentConfigVersion.
     def version_content
       TEXT_FIELDS.index_with { |field| public_send(field) }
-                 .merge("consent_required" => consent_required?, "objections" => objections_text)
+                 .merge("consent_required" => consent_required?, "objections" => objections_text,
+                        "lead_criteria" => criteria_text)
+    end
+
+    def criteria_text
+      c = lead_criteria
+      "Frío: #{c['cold']}\nTibio: #{c['warm']}\nCaliente: #{c['hot']}"
     end
 
     # Texto legible de las objeciones aprobadas para el historial de versiones
@@ -364,7 +412,7 @@ module AiAgent
         "default_owner_id" => raw["default_owner_id"], "default_owner_name" => default_owner&.name,
         "paused_chats" => paused_chats.count, "human_chats" => human_chats.count,
         "calendar" => calendar, "calendar_active" => calendar_active?, "reminders" => reminders, "limits" => limits,
-        "objections" => objections,
+        "objections" => objections, "lead_criteria" => lead_criteria, "criteria_defaults" => CRITERIA_DEFAULTS,
         "google_configured" => GoogleCalendar.configured?,
         "service_account_email" => GoogleCalendar.service_account_email
       }

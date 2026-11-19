@@ -187,6 +187,40 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
     end
   end
 
+  describe "criterios de calificación (RFC §7)" do
+    def save_criteria(attrs, user: admin)
+      patch "/api/v1/ai_agent", headers: auth_headers(user), params: { ai_agent: { lead_criteria: attrs } }.to_json
+    end
+
+    it "trae los del RFC sin validar; validar registra quién y cuándo; cambiar un texto lo quita" do
+      get "/api/v1/ai_agent", headers: auth_headers(manager)
+      expect(json.dig("data", "lead_criteria", "hot")).to include("auditoría próxima")
+      expect(json.dig("data", "lead_criteria", "validated_at")).to be_nil
+
+      criteria = { cold: "Solo mira", warm: "Tiene norma", hot: "Auditoría en 3 meses", validated: true }
+      save_criteria(criteria)
+      expect(response).to have_http_status(:ok)
+      expect(json.dig("data", "lead_criteria")).to include("hot" => "Auditoría en 3 meses", "validated_by_name" => admin.name)
+      validated_at = json.dig("data", "lead_criteria", "validated_at")
+
+      travel 1.hour do
+        save_criteria(criteria)
+        expect(json.dig("data", "lead_criteria", "validated_at")).to eq(validated_at)
+      end
+
+      save_criteria(criteria.merge(hot: "Auditoría en 6 meses", validated: false))
+      expect(json.dig("data", "lead_criteria", "validated_at")).to be_nil
+      expect(AiAgentConfigVersion.recent.first.content["lead_criteria"]).to include("Caliente: Auditoría en 6 meses")
+    end
+
+    it "no deja un nivel vacío; manager no cambia" do
+      save_criteria({ cold: "", warm: "x", hot: "y" })
+      expect(response).to have_http_status(:unprocessable_content)
+      save_criteria({ cold: "a", warm: "b", hot: "c" }, user: manager)
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
   describe "objeciones aprobadas por dirección (RFC §6 y §18)" do
     def save_objections(list, user: admin, reason: nil)
       patch "/api/v1/ai_agent", headers: auth_headers(user),

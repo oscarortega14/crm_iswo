@@ -618,6 +618,14 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  it "pasa al modelo los criterios de calificación del tenant (RFC §7)" do
+    tenant.ai_agent_config.update!(lead_criteria: { cold: "Solo mira", warm: "Tiene norma", hot: "Auditoría en 3 meses" })
+    client = FakeOpenaiClient.new({ content: "Claro" })
+    described_class.call(message: inbound("Hola"), client: client)
+    expect(client.requests.first[:messages].first[:content])
+      .to include("Frío (cold): Solo mira", "Tibio (warm): Tiene norma", "Caliente (hot): Auditoría en 3 meses")
+  end
+
   describe "objeciones (RFC §6 y §18)" do
     def system_prompt
       client = FakeOpenaiClient.new({ content: "Entiendo" })

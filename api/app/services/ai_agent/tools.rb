@@ -57,8 +57,8 @@ module AiAgent
             type: "object",
             properties: {
               temperatura: { type: "string", enum: TEMPERATURES,
-                             description: "cold = solo curiosidad; warm = interesado sin urgencia; " \
-                                          "hot = necesidad clara y quiere avanzar pronto" },
+                             description: "cold = frío, warm = tibio, hot = caliente, según los criterios " \
+                                          "de calificación de tus instrucciones" },
               resumen: { type: "string", description: "Una o dos frases con lo que necesita el cliente" },
               necesidad: { type: "string" },
               urgencia: { type: "string" },

@@ -399,6 +399,10 @@ module AiAgent
 
         # Calificar
         Averigua de forma natural (sin interrogar): #{@config.qualification}
+        Criterios para la temperatura del lead (calificar_lead):
+        - Frío (cold): #{@config.lead_criteria['cold']}
+        - Tibio (warm): #{@config.lead_criteria['warm']}
+        - Caliente (hot): #{@config.lead_criteria['hot']}
         Cuando aprendas algo nuevo, usa la herramienta calificar_lead. Si el cliente te da su nombre, correo o
         empresa, guárdalos con guardar_datos_contacto.
         Si te recomienda a otra persona o empresa, registra cada recomendación con registrar_referido (necesitas
