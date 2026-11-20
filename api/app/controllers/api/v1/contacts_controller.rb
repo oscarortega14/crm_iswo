@@ -305,32 +305,34 @@ module Api
         end
       end
 
+      # POST /api/v1/contacts/import_preview — multipart; no guarda nada.
+      # Devuelve las columnas del archivo con ejemplos y a dónde sugiere llevarlas.
+      def import_preview
+        authorize Contact, :create?
+        file = import_file_param or return
+
+        render json: { data: spreadsheet_importer_for(file).preview }, status: :ok
+      rescue Contacts::ImportFile::Error => e
+        render json: { error: "invalid_file", message: e.message }, status: :unprocessable_content
+      end
+
       # POST /api/v1/contacts/import — multipart (Excel .xlsx/.xls o CSV)
+      # `mapping` (opcional, JSON): { "<índice de columna>": "<destino>" } elegido en la vista previa.
       def import
         authorize Contact, :create?
+        file = import_file_param or return
 
-        file = params[:file]
-        unless file.respond_to?(:tempfile)
-          return render json: {
-            error: "no_file", message: "Adjunta un archivo Excel (.xlsx)"
-          }, status: :bad_request
-        end
-
-        result = Contacts::SpreadsheetImporter.new(
-          tenant:   current_tenant,
-          user:     current_user,
-          io:       file.tempfile,
-          filename: file.original_filename
-        ).call
+        result = spreadsheet_importer_for(file, mapping: import_mapping_param).call
 
         audit_contact_import!(result, file.original_filename) if result.created_count.positive?
 
         render json: {
           data: {
-            created_count: result.created_count,
-            skipped_count: result.skipped_count,
-            errors:        result.errors,
-            warnings:      result.warnings
+            created_count:  result.created_count,
+            skipped_count:  result.skipped_count,
+            errors:         result.errors,
+            warnings:       result.warnings,
+            created_fields: result.created_fields
           }
         }, status: :ok
       end
@@ -374,10 +376,52 @@ module Api
         )
       end
 
-      IMPORT_EXAMPLE_ROWS = [
-        [ "Laura", "Gómez Pérez", "1020304050", "+573001234567", "laura.gomez@correo.com", "Feria ISO 2026" ],
-        [ "Constructora Andina S.A.S.", "", "900123456-7", "+576014567890", "compras@andina.com.co", "Referido" ]
+      # Ejemplos por título de columna (las columnas sin ejemplo quedan vacías).
+      IMPORT_EXAMPLES = [
+        { "Nombres" => "Laura", "Apellidos" => "Gómez Pérez", "Cédula o NIT" => "1020304050",
+          "Cargo" => "Directora de Calidad", "Celular (con indicativo)" => "+573001234567",
+          "Correo" => "laura.gomez@correo.com", "Empresa" => "Constructora Andina", "País" => "Colombia",
+          "Ciudad" => "Bogotá", "Origen del lead" => "Feria ISO 2026", "Fecha de cierre" => "2026-12-15",
+          "Etapa" => "", "Notas" => "Pidió propuesta para 2 sedes" },
+        { "Nombres" => "Constructora Andina S.A.S.", "Cédula o NIT" => "900123456-7",
+          "Celular (con indicativo)" => "+576014567890", "Correo" => "compras@andina.com.co", "País" => "Colombia",
+          "Origen del lead" => "Referido" }
       ].freeze
+
+      IMPORT_HELP = {
+        "Nombres"                  => [ "Persona: su(s) nombre(s). Empresa sin persona de contacto: la razón social", "Sí" ],
+        "Apellidos"                => [ "Persona: su(s) apellido(s). Empresa: déjalo vacío", "No" ],
+        "Cédula o NIT"             => [ "Cédula → persona natural. NIT → empresa: con dígito de verificación (900123456-7) " \
+                                        "o con «NIT» adelante. También sirve «CC 1020304050»", "Recomendado" ],
+        "Cargo"                    => [ "Cargo de la persona en la empresa", "No" ],
+        "Celular (con indicativo)" => [ "Con indicativo del país: +57 Colombia, +52 México, +51 Perú…", "Recomendado" ],
+        "Correo"                   => [ "Correo electrónico", "Recomendado" ],
+        "Empresa"                  => [ "Empresa donde trabaja la persona", "No" ],
+        "País"                     => [ "Nombre (Colombia) o código (CO). Vacío: se toma del indicativo del celular", "No" ],
+        "Ciudad"                   => [ "Ciudad", "No" ],
+        "Origen del lead"          => [ "De dónde llegó: Feria, Referido, Facebook, Página web… (ver hoja «Fuentes»). " \
+                                        "Si no existe se crea como fuente nueva", "Recomendado" ],
+        "Fecha de cierre"          => [ "Fecha estimada de cierre del negocio: AAAA-MM-DD o DD/MM/AAAA", "No" ],
+        "Etapa"                    => [ "Etapa del pipeline (ver hoja «Etapas»). Vacía: primera etapa", "No" ],
+        "Notas"                    => [ "Cualquier observación", "No" ]
+      }.freeze
+
+      FIELD_TYPE_HELP = {
+        "date" => "fecha AAAA-MM-DD o DD/MM/AAAA", "number" => "número", "currency" => "valor en pesos",
+        "boolean" => "Sí o No", "text" => "texto"
+      }.freeze
+
+      def import_template_headers
+        @import_template_headers ||= Contacts::SpreadsheetImporter.template_headers(current_tenant)
+      end
+
+      def import_custom_field_help
+        TenantFieldDefinition.where(tenant: current_tenant).active.to_h do |d|
+          kind = d.field_type == "select" ? "una de: #{Array(d.options).join(', ')}" : FIELD_TYPE_HELP.fetch(d.field_type, "texto")
+          where = d.entity == "contact" ? "del contacto" : "de la oportunidad"
+          [ d.label, [ "Campo propio #{where} (#{kind})", d.required? ? "Sí" : "No" ] ]
+        end
+      end
 
       # Hoja «Contactos»: cabeceras en español; Cédula/NIT y Celular con formato
       # texto (si no, Excel convierte «+573001234567» en 573001234567 y le quita
@@ -387,11 +431,11 @@ module Api
         styles = package.workbook.styles
         header = styles.add_style(b: true, fg_color: "FFFFFF", bg_color: "1E3A5F", alignment: { horizontal: :center })
         text   = styles.add_style(format_code: "@")
-        headers = Contacts::SpreadsheetImporter::TEMPLATE_HEADERS
+        headers = import_template_headers
 
         package.workbook.add_worksheet(name: "Contactos") do |sheet|
           sheet.add_row headers, style: header
-          sheet.column_widths 26, 22, 18, 26, 30, 24
+          sheet.column_widths(*headers.map { |h| h.start_with?("Correo", "Notas") ? 30 : [ h.length + 6, 16 ].max })
           headers.each_with_index do |h, i|
             sheet.column_info[i].style = text if h.start_with?("Celular", "Cédula")
           end
@@ -401,27 +445,19 @@ module Api
 
       def add_import_instructions_sheet!(package)
         bold = package.workbook.styles.add_style(b: true)
+        headers = import_template_headers
+        help = IMPORT_HELP.merge(import_custom_field_help)
         package.workbook.add_worksheet(name: "Instrucciones") do |sheet|
           sheet.add_row [ "Cómo llenar la hoja «Contactos»" ], style: bold
-          sheet.add_row [ "Una fila por contacto. No cambies los títulos de la primera fila." ]
+          sheet.add_row [ "Una fila por contacto. También puedes subir tu propia base: antes de importar " \
+                          "verás a dónde va cada columna." ]
           sheet.add_row []
           sheet.add_row %w[Columna Qué escribir Obligatorio], style: bold
-          sheet.add_row [ "Nombres", "Persona: su(s) nombre(s). Empresa: la razón social completa", "Sí" ]
-          sheet.add_row [ "Apellidos", "Persona: su(s) apellido(s). Empresa: déjalo vacío", "No" ]
-          sheet.add_row [ "Cédula o NIT",
-                          "Cédula → persona natural. NIT → empresa: escríbelo con dígito de verificación " \
-                          "(900123456-7) o con «NIT» adelante. También sirve «CC 1020304050»", "Recomendado" ]
-          sheet.add_row [ "Celular (con indicativo)", "Con indicativo del país: +57 Colombia, +52 México, +51 Perú…", "Recomendado" ]
-          sheet.add_row [ "Correo", "Correo electrónico", "No" ]
-          sheet.add_row [ "Origen del lead",
-                          "De dónde llegó: Feria, Referido, Facebook, Página web… (ver hoja «Fuentes»). " \
-                          "Si no existe se crea como fuente nueva", "Recomendado" ]
-          sheet.add_row []
-          sheet.add_row [ "Opcionales: puedes agregar columnas «Ciudad», «País» o «Etapa» (ver hoja «Etapas»)." ]
+          headers.each { |h| sheet.add_row [ h, *help.fetch(h, [ "", "No" ]) ] }
           sheet.add_row []
           sheet.add_row [ "Ejemplo (una persona y una empresa):" ], style: bold
-          sheet.add_row Contacts::SpreadsheetImporter::TEMPLATE_HEADERS, style: bold
-          IMPORT_EXAMPLE_ROWS.each { |row| sheet.add_row row, types: :string }
+          sheet.add_row headers, style: bold
+          IMPORT_EXAMPLES.each { |ex| sheet.add_row headers.map { |h| ex[h].to_s }, types: :string }
           sheet.column_widths 26, 90, 16
         end
       end
@@ -456,6 +492,38 @@ module Api
         end
       end
 
+      def import_file_param
+        file = params[:file]
+        return file if file.respond_to?(:tempfile)
+
+        render json: { error: "no_file", message: "Adjunta un archivo Excel (.xlsx) o CSV (.csv)" }, status: :bad_request
+        nil
+      end
+
+      def spreadsheet_importer_for(file, mapping: nil)
+        Contacts::SpreadsheetImporter.new(
+          tenant:   current_tenant,
+          user:     current_user,
+          io:       file.tempfile,
+          filename: file.original_filename,
+          mapping:  mapping
+        )
+      end
+
+      # Llega como texto JSON en el multipart (o como hash si el cliente manda JSON).
+      def import_mapping_param
+        raw = params[:mapping]
+        hash =
+          case raw
+          when String then raw.present? ? JSON.parse(raw) : {}
+          when ActionController::Parameters then raw.to_unsafe_h
+          else {}
+          end
+        hash.is_a?(Hash) ? hash.to_h { |k, v| [ k.to_s.first(6), v.to_s.first(120) ] } : {}
+      rescue JSON::ParserError
+        {}
+      end
+
       def audit_contact_import!(result, filename)
         AuditLogger.record!(
           tenant:       current_tenant,
@@ -467,7 +535,8 @@ module Api
             created_count: result.created_count,
             skipped_count: result.skipped_count,
             error_count:   result.errors.size,
-            warning_count: result.warnings.size
+            warning_count: result.warnings.size,
+            created_fields: result.created_fields
           },
           ip_address:   request.remote_ip,
           user_agent:   request.user_agent

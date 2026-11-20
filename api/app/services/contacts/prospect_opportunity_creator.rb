@@ -6,17 +6,23 @@ module Contacts
   # `stage:` (importación con columna "etapa") la ubica directamente en esa etapa
   # del pipeline por defecto; si es de cierre, sincroniza status won/lost.
   class ProspectOpportunityCreator
-    def self.call(contact:, actor:, stage: nil, origin: "contact_create", lead_source: nil)
-      new(contact: contact, actor: actor, stage: stage, origin: origin, lead_source: lead_source).call
+    # `custom_fields:` y `expected_close_on:` vienen de la importación (campos de la oportunidad).
+    def self.call(contact:, actor:, stage: nil, origin: "contact_create", lead_source: nil, custom_fields: nil,
+                  expected_close_on: nil)
+      new(contact: contact, actor: actor, stage: stage, origin: origin, lead_source: lead_source,
+          custom_fields: custom_fields, expected_close_on: expected_close_on).call
     end
 
-    def initialize(contact:, actor:, stage: nil, origin: "contact_create", lead_source: nil)
+    def initialize(contact:, actor:, stage: nil, origin: "contact_create", lead_source: nil, custom_fields: nil,
+                   expected_close_on: nil)
       @contact = contact
       @actor   = actor
       @tenant  = contact.tenant
       @stage   = stage
       @origin  = origin
       @lead_source = lead_source
+      @custom_fields = custom_fields.presence
+      @expected_close_on = expected_close_on
     end
 
     def call
@@ -43,7 +49,8 @@ module Contacts
         status:           status_for(stage),
         title:            default_title,
         currency:         @tenant.currency,
-        last_activity_at: Time.current
+        last_activity_at: Time.current,
+        **{ custom_fields: @custom_fields, expected_close_on: @expected_close_on }.compact
       )
 
       opp.opportunity_logs.create!(

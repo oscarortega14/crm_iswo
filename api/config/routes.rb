@@ -76,7 +76,8 @@ Rails.application.routes.draw do
           get    :stats                  # métricas rápidas (clientes, prospectos, …)
           get    :check_duplicates      # ?phone=...&email=...
           get    :import_template       # plantilla CSV
-          post   :import                # multipart CSV
+          post   :import_preview        # multipart: columnas + destino sugerido (no guarda)
+          post   :import                # multipart Excel/CSV (+ mapping opcional)
           get    "export.csv",  action: :export_download, defaults: { file_format: "csv" }
           get    "export.xlsx", action: :export_download, defaults: { file_format: "xlsx" }
           post   :export                # encola ExportGenerationJob

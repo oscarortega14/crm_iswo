@@ -304,10 +304,27 @@ RSpec.describe "Api::V1::Contacts", type: :request do
       file.rewind
       book = Roo::Excelx.new(file.path)
       expect(book.sheet("Contactos").row(1)).to eq(
-        [ "Nombres", "Apellidos", "Cédula o NIT", "Celular (con indicativo)", "Correo", "Origen del lead" ]
+        [ "Nombres", "Apellidos", "Cédula o NIT", "Cargo", "Celular (con indicativo)", "Correo", "Empresa",
+          "País", "Ciudad", "Origen del lead", "Fecha de cierre", "Etapa", "Notas" ]
       )
       expect(book.sheets).to eq(%w[Contactos Instrucciones Fuentes Etapas])
       expect(book.sheet("Contactos").last_row).to eq(1) # sin filas vacías que el importador contaría
+    ensure
+      file&.close!
+    end
+
+    it "intercala los campos propios del tenant: los del contacto tras «Empresa», los del negocio tras «Ciudad»" do
+      require "roo"
+      create(:tenant_field_definition, tenant: tenant, entity: "contact", key: "linkedin", label: "LinkedIn", position: 1)
+      create(:tenant_field_definition, tenant: tenant, entity: "opportunity", key: "normas", label: "Normas", position: 1)
+
+      get "/api/v1/contacts/import_template", headers: auth_headers(manager)
+
+      file = Tempfile.new([ "plantilla", ".xlsx" ], binmode: true)
+      file.write(response.body)
+      file.rewind
+      row = Roo::Excelx.new(file.path).sheet("Contactos").row(1)
+      expect(row[6..10]).to eq([ "Empresa", "LinkedIn", "País", "Ciudad", "Normas" ])
     ensure
       file&.close!
     end
@@ -375,6 +392,59 @@ RSpec.describe "Api::V1::Contacts", type: :request do
       post "/api/v1/contacts/import",
            params: { file: csv_upload },
            headers: auth_headers(viewer)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "aplica el mapeo de columnas enviado como JSON" do
+      tempfile = Tempfile.new([ "base", ".csv" ])
+      tempfile.write("Cliente,Código\nAna Ruiz,X-1\n")
+      tempfile.rewind
+      upload = Rack::Test::UploadedFile.new(tempfile.path, "text/csv")
+
+      post "/api/v1/contacts/import",
+           params: { file: upload, mapping: { "0" => "full_name", "1" => "ignore" }.to_json },
+           headers: auth_headers(manager)
+
+      expect(response).to have_http_status(:ok)
+      c = ActsAsTenant.with_tenant(tenant) { Contact.order(:id).last }
+      expect([ c.first_name, c.last_name, c.notes ]).to eq([ "Ana", "Ruiz", nil ])
+    end
+  end
+
+  describe "POST /api/v1/contacts/import_preview" do
+    def upload(content, ext = ".csv")
+      tf = Tempfile.new([ "base", ext ])
+      tf.write(content)
+      tf.rewind
+      Rack::Test::UploadedFile.new(tf.path, "text/csv", original_filename: "base#{ext}")
+    end
+
+    it "devuelve columnas, ejemplos y destino sugerido sin crear contactos" do
+      expect {
+        post "/api/v1/contacts/import_preview",
+             params: { file: upload("Nombre;E-mail;Notas internas\nAna;ana@e.co;VIP\n") },
+             headers: auth_headers(manager)
+      }.not_to change(Contact, :count)
+
+      expect(response).to have_http_status(:ok)
+      cols = json.dig("data", "columns")
+      expect(cols.map { |c| c["suggested"] }).to eq(%w[full_name email notes])
+      expect(cols.first["samples"]).to eq([ "Ana" ])
+      expect(json.dig("data", "total_rows")).to eq(1)
+      expect(json.dig("data", "can_create_fields")).to be(false)
+    end
+
+    it "archivo no admitido → 422 con mensaje" do
+      post "/api/v1/contacts/import_preview", params: { file: upload("x", ".pdf") }, headers: auth_headers(manager)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["message"]).to match(/Formato no admitido/)
+    end
+
+    it "viewer no puede (403)" do
+      viewer = create(:user, :viewer, tenant: tenant)
+      post "/api/v1/contacts/import_preview", params: { file: upload("Nombre\nAna\n") }, headers: auth_headers(viewer)
 
       expect(response).to have_http_status(:forbidden)
     end

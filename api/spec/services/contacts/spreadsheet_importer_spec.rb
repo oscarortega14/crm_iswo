@@ -186,7 +186,8 @@ RSpec.describe Contacts::SpreadsheetImporter do
 
   describe "plantilla: Nombres, Apellidos, Cédula o NIT, Celular, Correo, Origen del lead" do
     def import(rows)
-      csv = ([ described_class::TEMPLATE_HEADERS.join(",") ] + rows).join("\n") + "\n"
+      header = "Nombres,Apellidos,Cédula o NIT,Celular (con indicativo),Correo,Origen del lead"
+      csv = ([ header ] + rows).join("\n") + "\n"
       described_class.new(tenant: tenant, user: user, io: csv_io(csv), filename: "base.csv").call
     end
 
