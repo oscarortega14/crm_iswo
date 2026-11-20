@@ -106,10 +106,12 @@ module Contacts
     #   3. campo personalizado parecido, aunque cambie el plural o le sobre una
     #      palabra («Normas» ↔ «Norma ISO»);
     #   4. Notas, para no perder nada.
+    # Las columnas de contexto de una exportación del CRM se ignoran.
     def suggest(header, standard, definitions)
       words = label_words(header)
       exact = definitions.find { |d| label_words(d.label) == words || d.key == words.join("_") } if words.any?
       return custom_target(exact) if exact
+      return "ignore" if EXPORT_CONTEXT_WORDS.include?(words)
       return standard if standard.present?
 
       similar = definitions.find do |d|
@@ -120,6 +122,9 @@ module Contacts
     end
 
     STOP_WORDS = %w[de del la las los el y e en por para con a].freeze
+
+    # «Historial de orígenes» y «Creado» (exportación de contactos): datos del CRM, no de la persona.
+    EXPORT_CONTEXT_WORDS = [ %w[historial origen], %w[creado] ].freeze
 
     # «Número de empleados» → ["numero", "empleado"]; «Normas» → ["norma"]
     def label_words(text)

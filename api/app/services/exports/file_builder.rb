@@ -73,7 +73,7 @@ module Exports
       [path, count]
     end
 
-    TEXT_COLUMNS = [ "Cédula o NIT", "Celular" ].freeze
+    TEXT_COLUMNS = [ "Cédula o NIT", "Celular (con indicativo)" ].freeze
 
     def columns
       @columns ||= Exports::Columns.for(@resource)

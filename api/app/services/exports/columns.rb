@@ -7,8 +7,9 @@ module Exports
   # Antes se volcaban los atributos crudos de la tabla en orden alfabético:
   # salían el celular y la cédula cifrados (`*_ciphertext`), índices ciegos,
   # ids internos y sin el origen del lead. Ahora cada recurso tiene columnas en
-  # español, con los mismos datos de la plantilla de importación (Nombres,
-  # Apellidos, Cédula o NIT, Celular, Correo, Origen del lead) + contexto.
+  # español con la estructura de la plantilla de importación (la de Frank:
+  # Nombres … Empresa, campos propios, País, Ciudad, Origen, Fecha de cierre,
+  # Etapa, Notas) + contexto. Los contactos se reimportan sin perder datos.
   # ==========================================================================
   module Columns
     ORIGIN_KIND_LABELS = {
@@ -25,6 +26,18 @@ module Exports
 
     module_function
 
+    # Columnas de contexto que la importación ignora al volver a subir el archivo.
+    CONTEXT_HEADERS = [ "Tipo", "Historial de orígenes", "Creado" ].freeze
+
+    # País en la exportación: el nombre que la importación reconoce (o el código).
+    COUNTRY_NAMES = {
+      "CO" => "Colombia", "MX" => "México", "PE" => "Perú", "EC" => "Ecuador", "VE" => "Venezuela",
+      "CL" => "Chile", "AR" => "Argentina", "PA" => "Panamá", "CR" => "Costa Rica", "GT" => "Guatemala",
+      "HN" => "Honduras", "SV" => "El Salvador", "NI" => "Nicaragua", "BO" => "Bolivia", "PY" => "Paraguay",
+      "UY" => "Uruguay", "DO" => "República Dominicana", "PR" => "Puerto Rico", "CU" => "Cuba",
+      "BR" => "Brasil", "ES" => "España", "US" => "Estados Unidos", "CA" => "Canadá"
+    }.freeze
+
     # @return [Array<[String, Proc]>] [encabezado, ->(record) { valor }]
     def for(resource)
       case resource.to_s
@@ -37,28 +50,42 @@ module Exports
     # Asociaciones a precargar para no hacer N+1 al recorrer el scope.
     def preload(resource)
       case resource.to_s
-      when "contacts"      then { opportunities: :lead_source }
-      when "opportunities" then [ :lead_source, :pipeline, :pipeline_stage, :owner_user, :contact ]
+      when "contacts"      then { opportunities: [ :lead_source, :pipeline_stage ] }
+      when "opportunities" then [ :lead_source, :pipeline, :pipeline_stage, :owner_user, { contact: :opportunities } ]
       else []
       end
     end
 
+    # Mismo orden que la plantilla de importación (estructura de Frank) y los
+    # campos propios del tenant intercalados: el archivo se reimporta sin perder datos.
+    #   Nombres … Empresa | campos del contacto | País, Ciudad | campos de la
+    #   oportunidad | Origen del lead, Fecha de cierre, Etapa, Notas | contexto
     def contact_columns
-      person_columns(->(c) { c }) + [
-        [ "Historial de orígenes", ->(c) { origins_text(c) } ],
-        [ "Ciudad",                ->(c) { c.city } ],
-        [ "Creado",                ->(c) { fmt_time(c.created_at) } ]
-      ]
+      deal = ->(c) { latest_opportunity(c) }
+      contact_part(->(c) { c }) + deal_fields(deal) +
+        [
+          [ "Origen del lead", ->(c) { contact_origin(c) } ],
+          [ "Fecha de cierre", ->(c) { deal.call(c)&.expected_close_on&.iso8601 } ],
+          [ "Etapa",           ->(c) { deal.call(c)&.pipeline_stage&.name } ],
+          [ "Notas",           ->(c) { c.notes } ],
+          [ "Tipo",            ->(c) { kind_label(c) } ],
+          [ "Historial de orígenes", ->(c) { origins_text(c) } ],
+          [ "Creado",          ->(c) { fmt_time(c.created_at) } ]
+        ]
     end
 
     def opportunity_columns
       [ [ "Oportunidad", ->(o) { o.title } ] ] +
-        person_columns(->(o) { o.contact }, origin: ->(o) { o.lead_source&.name.presence || contact_origin(o.contact) }) + [
+        contact_part(->(o) { o.contact }) + [
+          [ "Origen del lead", ->(o) { o.lead_source&.name.presence || contact_origin(o.contact) } ],
+          [ "Tipo",           ->(o) { kind_label(o.contact) } ],
           [ "Pipeline",       ->(o) { o.pipeline&.name } ],
           [ "Etapa",          ->(o) { o.pipeline_stage&.name } ],
           [ "Estado",         ->(o) { STATUS_LABELS.fetch(o.status.to_s, o.status) } ],
           [ "Valor estimado", ->(o) { o.estimated_value&.to_f } ],
           [ "Moneda",         ->(o) { o.currency } ],
+          [ "Fecha de cierre", ->(o) { o.expected_close_on&.iso8601 } ]
+        ] + deal_fields(->(o) { o }) + [
           [ "Temperatura",    ->(o) { TEMPERATURE_LABELS.fetch(o.temperature.to_s, o.temperature) } ],
           [ "Puntaje BANT",   ->(o) { o.bant_score } ],
           [ "Asesor",         ->(o) { o.owner_user&.name } ],
@@ -67,24 +94,75 @@ module Exports
         ]
     end
 
-    # Las 6 columnas de la plantilla de importación (+ Tipo): una exportación de
-    # contactos se puede volver a importar tal cual.
-    def person_columns(contact_of, origin: ->(r) { contact_origin(contact_of.call(r)) })
+    # Datos de la persona: Nombres … Empresa, campos del contacto, País y Ciudad.
+    def contact_part(contact_of)
+      c = ->(r) { contact_of.call(r) }
       [
-        [ "Nombres",         ->(r) { first_names(contact_of.call(r)) } ],
-        [ "Apellidos",       ->(r) { contact_of.call(r)&.then { |c| c.kind_company? ? nil : c.last_name } } ],
-        [ "Tipo",            ->(r) { contact_of.call(r)&.then { |c| c.kind_company? ? "Empresa" : "Persona natural" } } ],
-        [ "Cédula o NIT",    ->(r) { contact_of.call(r)&.document_id_safe } ],
-        [ "Celular",         ->(r) { contact_of.call(r)&.phone_e164_safe } ],
-        [ "Correo",          ->(r) { contact_of.call(r)&.email } ],
-        [ "Origen del lead", origin ]
+        [ "Nombres",                  ->(r) { c.call(r)&.then { |x| x.kind_company? ? nil : x.first_name } } ],
+        [ "Apellidos",                ->(r) { c.call(r)&.then { |x| x.kind_company? ? nil : x.last_name } } ],
+        [ "Cédula o NIT",             ->(r) { c.call(r)&.document_id_safe } ],
+        [ "Cargo",                    ->(r) { c.call(r)&.job_title } ],
+        [ "Celular (con indicativo)", ->(r) { c.call(r)&.phone_e164_safe } ],
+        [ "Correo",                   ->(r) { c.call(r)&.email } ],
+        [ "Empresa",                  ->(r) { c.call(r)&.then { |x| company_of(x) } } ]
+      ] + custom_columns("contact", c) + [
+        [ "País",   ->(r) { c.call(r)&.country&.then { |code| COUNTRY_NAMES.fetch(code.upcase, code) } } ],
+        [ "Ciudad", ->(r) { c.call(r)&.city } ]
       ]
     end
 
-    def first_names(contact)
+    def deal_fields(opportunity_of)
+      custom_columns("opportunity", opportunity_of)
+    end
+
+    # Un campo propio cuyo título choca con una columna fija se omite (como en la plantilla).
+    def custom_columns(entity, record_of)
+      field_definitions.select { |d| d.entity == entity }.filter_map do |d|
+        next if FIXED_HEADERS.include?(header_key(d.label))
+
+        [ d.label, ->(r) { record_of.call(r)&.then { |rec| custom_value(d, rec) } } ]
+      end
+    end
+
+    FIXED_HEADERS = (
+      Contacts::SpreadsheetImporter::TEMPLATE_CONTACT_HEADERS + Contacts::SpreadsheetImporter::TEMPLATE_LOCATION_HEADERS +
+      Contacts::SpreadsheetImporter::TEMPLATE_DEAL_HEADERS + CONTEXT_HEADERS
+    ).map { |h| I18n.transliterate(h).downcase.squish }.freeze
+
+    def header_key(label)
+      I18n.transliterate(label.to_s).downcase.squish
+    end
+
+    def field_definitions
+      return [] unless ActsAsTenant.current_tenant
+
+      TenantFieldDefinition.active.ordered.to_a
+    end
+
+    def custom_value(definition, record)
+      value = (record.custom_fields || {})[definition.key]
+      return nil if value.nil? || value.to_s.strip.empty?
+      return [ true, "true" ].include?(value) ? "Sí" : "No" if definition.field_type == "boolean"
+
+      value.is_a?(Array) ? value.join(", ") : value
+    end
+
+    def company_of(contact)
+      contact.company_name.presence || (contact.kind_company? ? contact.first_name : nil)
+    end
+
+    def kind_label(contact)
       return nil unless contact
 
-      contact.kind_company? ? (contact.company_name.presence || contact.first_name) : contact.first_name
+      contact.kind_company? ? "Empresa" : "Persona natural"
+    end
+
+    # Oportunidad activa más reciente del contacto (de ella salen etapa, cierre y campos del negocio).
+    def latest_opportunity(contact)
+      return nil unless contact
+
+      opps = contact.opportunities.to_a
+      (opps.reject(&:discarded?).presence || opps).max_by { |o| o.created_at || Time.zone.at(0) }
     end
 
     # Fuente del lead del contacto: la de su oportunidad más reciente; si no

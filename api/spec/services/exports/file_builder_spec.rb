@@ -56,12 +56,53 @@ RSpec.describe Exports::FileBuilder do
         result = described_class.build(scope: Contact.where(id: company.id), resource: "contacts", format: "csv")
         rows = CSV.parse(File.read(result.path).delete_prefix("\uFEFF"), headers: true)
 
-        expect(rows.headers.first(7)).to eq(
-          [ "Nombres", "Apellidos", "Tipo", "Cédula o NIT", "Celular", "Correo", "Origen del lead" ]
+        expect(rows.headers).to eq(
+          [ "Nombres", "Apellidos", "Cédula o NIT", "Cargo", "Celular (con indicativo)", "Correo", "Empresa",
+            "País", "Ciudad", "Origen del lead", "Fecha de cierre", "Etapa", "Notas",
+            "Tipo", "Historial de orígenes", "Creado" ]
         )
         expect(rows.headers.join).not_to match(/ciphertext|bidx|tenant_id/)
-        expect(rows.first.to_h).to include("Tipo" => "Empresa", "Cédula o NIT" => "900123456-7",
-                                           "Celular" => "+576014567890", "Origen del lead" => "Feria ISO")
+        expect(rows.first.to_h).to include("Nombres" => nil, "Empresa" => "Andina S.A.S.", "Tipo" => "Empresa",
+                                           "Cédula o NIT" => "900123456-7", "País" => "Colombia",
+                                           "Celular (con indicativo)" => "+576014567890", "Origen del lead" => "Feria ISO")
+      end
+    end
+
+    it "contactos: estructura de Frank con los campos propios intercalados y se reimporta sin perder datos" do
+      ActsAsTenant.with_tenant(tenant) do
+        create(:tenant_field_definition, tenant: tenant, entity: "contact", key: "linkedin", label: "LinkedIn", position: 1)
+        create(:tenant_field_definition, tenant: tenant, entity: "opportunity", key: "empleados",
+                                         label: "Número de empleados", field_type: "number", position: 2)
+        create(:tenant_field_definition, tenant: tenant, entity: "opportunity", key: "ciudad",
+                                         label: "Ciudad", position: 3) # choca con la columna fija: se omite
+        person = create(:contact, tenant: tenant, first_name: "Mariana", last_name: "Gómez", job_title: "Gerente HSEQ",
+                                  company_name: "Agro Prueba", email: "mariana@ejemplo.co", city: "Medellín",
+                                  notes: "Llamar en la tarde", custom_fields: { "linkedin" => "linkedin.com/in/mariana" })
+        create(:opportunity, tenant: tenant, contact: person, expected_close_on: Date.new(2026, 12, 15),
+                             custom_fields: { "empleados" => 3000 })
+
+        result = described_class.build(scope: Contact.where(id: person.id), resource: "contacts", format: "csv")
+        csv = File.read(result.path).delete_prefix("﻿")
+        rows = CSV.parse(csv, headers: true)
+
+        expect(rows.headers.first(13)).to eq(
+          [ "Nombres", "Apellidos", "Cédula o NIT", "Cargo", "Celular (con indicativo)", "Correo", "Empresa",
+            "LinkedIn", "País", "Ciudad", "Número de empleados", "Origen del lead", "Fecha de cierre" ]
+        )
+        expect(rows.headers.count("Ciudad")).to eq(1)
+        expect(rows.first.to_h).to include("Nombres" => "Mariana", "Cargo" => "Gerente HSEQ", "Empresa" => "Agro Prueba",
+                                           "LinkedIn" => "linkedin.com/in/mariana", "Número de empleados" => "3000",
+                                           "Fecha de cierre" => "2026-12-15", "Notas" => "Llamar en la tarde")
+
+        admin = create(:user, :admin, tenant: tenant)
+        preview = Contacts::SpreadsheetImporter.new(tenant: tenant, user: admin, io: StringIO.new(csv),
+                                                    filename: "export.csv").preview
+        suggested = preview[:columns].to_h { |c| [ c[:header], c[:suggested] ] }
+
+        expect(suggested).to include("LinkedIn" => "contact:linkedin", "Número de empleados" => "opportunity:empleados",
+                                     "Fecha de cierre" => "close_date", "Notas" => "notes", "Tipo" => "kind",
+                                     "Historial de orígenes" => "ignore", "Creado" => "ignore")
+        expect(suggested.except("Notas").values).not_to include("notes")
       end
     end
 
