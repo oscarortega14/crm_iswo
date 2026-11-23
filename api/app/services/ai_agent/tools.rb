@@ -22,7 +22,7 @@ module AiAgent
 
     # Por qué pasó a un asesor (RFC-001 v2 del asistente §9): los primeros los
     # elige el modelo; los últimos los pone el sistema (precio_no_aprobado:
-    # AiAgent::PriceGuard).
+    # AiAgent::PriceGuard; frase_no_aprobada: AiAgent::ClaimGuard).
     HANDOFF_TYPES = {
       "pidio_asesor" => "Pidió una persona",
       "compra_o_cotizacion" => "Compra o cotización",
@@ -35,6 +35,7 @@ module AiAgent
       "multimedia" => "Audio o archivo",
       "falla_ia" => "Falla del asistente",
       "precio_no_aprobado" => "Precio no aprobado",
+      "frase_no_aprobada" => "Frase no aprobada",
       "tope_conversacion" => "Tope de la conversación",
       "tope_mensual" => "Tope de costo del mes"
     }.freeze

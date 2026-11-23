@@ -103,35 +103,41 @@ module AiAgent
     KNOWLEDGE_REVIEW_DAYS = 90
     SOURCE_MAX_LENGTH = 500
     CRITERIA_MAX_LENGTH = 1_000
-    # Las cinco objeciones del RFC-001 v2 del asistente §6, sin aprobar: llevan
-    # afirmaciones del §18 que dirección debe confirmar por escrito.
+    # Las cinco objeciones del RFC-001 v2 del asistente §6 con el texto que
+    # dirección aprobó en la validación comercial del 19/11/2026 (§18). Solo se
+    # corrigieron erratas y el trato (tú). Siguen sin marca de aprobación: el
+    # asistente las usa cuando un admin las aprueba en Ajustes → Asistente IA.
+    APPROVED_NOTE = "Validación comercial del 19/11/2026, aprobada por Frank Fajardo Romo (CEO)."
     DEFAULT_OBJECTIONS = [
       { "key" => "caro", "trigger" => "Es caro",
-        "response" => "En SIG ISWO + IA somos la mejor opción porque no tenemos costos ocultos. Incluimos todo " \
-                      "lo que necesitas: usuarios, sedes y almacenamiento ilimitados, implementación, capacitación, " \
-                      "acompañamiento en auditorías y soporte humano profesional, en tiempo real y programado.",
-        "reframe" => "¿Cuánto tiempo y dinero le cuesta hoy a tu organización preparar cada auditoría a mano?",
-        "validation_note" => "§18: «sin costos ocultos», «usuarios, sedes y almacenamiento ilimitados» y " \
-                             "«soporte humano en tiempo real y programado»." },
+        "response" => "Entiendo que la inversión debe justificarse. Además del valor del software, conviene evaluar " \
+                      "el tiempo dedicado a consolidar información, preparar auditorías y controlar documentos. " \
+                      "Podemos coordinar una conversación para revisar los beneficios esperados en tu organización " \
+                      "y ajustar el proyecto a tus posibilidades.",
+        "reframe" => "", "validation_note" => APPROVED_NOTE },
       { "key" => "excel", "trigger" => "Ya usamos Excel",
-        "response" => "Migramos tu información y automatizamos indicadores, riesgos, planes de mejora y todo lo " \
-                      "necesario para superar auditorías, con más de 100 módulos disponibles.",
-        "reframe" => "¿Cuántas horas al mes dedica tu equipo a consolidar esos archivos?",
-        "validation_note" => "§18: «más de 100 módulos disponibles» (número exacto y vigencia)." },
+        "response" => "Excel puede ser útil para tareas puntuales. SIG ISWO automatiza con inteligencia artificial " \
+                      "más de 100 flujos de trabajo integrados y centralizados, con responsables, plazos y " \
+                      "recordatorios: documentos, indicadores, riesgos y planes en una sola plataforma, lo que " \
+                      "facilita la trazabilidad y la preparación de auditorías.",
+        "reframe" => "¿Te gustaría conocer cómo funciona en una demostración?",
+        "validation_note" => APPROVED_NOTE },
       { "key" => "otro_software", "trigger" => "Ya tenemos otro software",
-        "response" => "Muchos de nuestros clientes llegaron desde otros softwares. SIG ISWO + IA ofrece " \
-                      "inteligencia artificial integrada, soporte humano en tiempo real y ahorro real: usuarios y " \
-                      "sedes ilimitados.",
-        "reframe" => "¿Qué le falta hoy a tu software actual?",
-        "validation_note" => "§18: «muchos de nuestros clientes llegaron desde otros softwares» (con datos del " \
-                             "CRM), «soporte en tiempo real» e «ilimitados»." },
+        "response" => "Perfecto. La mayoría de nuestros clientes ya tuvieron otro software. Nos diferenciamos por " \
+                      "nuestro soporte profesional humano, la adaptabilidad, la inteligencia artificial integrada y " \
+                      "porque no cobramos por número de usuarios.",
+        "reframe" => "",
+        "validation_note" => "#{APPROVED_NOTE} «Soporte en tiempo real» se cambió por «soporte profesional " \
+                             "humano», como en la definición de soporte aprobada." },
       { "key" => "no_es_el_momento", "trigger" => "No es el momento",
-        "response" => "Pregunta cuándo es su próxima auditoría y ofrece una demo sin compromiso para planear con " \
-                      "tiempo.",
-        "reframe" => "", "validation_note" => "" },
+        "response" => "Lo comprendo. Si te parece, podemos programar una demostración o retomar la conversación en " \
+                      "la fecha que prefieras. También puedo consultar con un asesor si hay un diagnóstico inicial " \
+                      "disponible sin costo.",
+        "reframe" => "", "validation_note" => APPROVED_NOTE },
       { "key" => "consultar", "trigger" => "Lo tengo que consultar",
-        "response" => "Ofrece agendar la demo con quien decide o enviar información resumida para compartir.",
-        "reframe" => "", "validation_note" => "" }
+        "response" => "Claro. Puedo darte información de SIG ISWO o ayudarte a coordinar una demostración con la " \
+                      "persona que participa en la decisión.",
+        "reframe" => "", "validation_note" => APPROVED_NOTE }
     ].freeze
     OBJECTION_FIELDS = %w[trigger response reframe validation_note].freeze
     OBJECTION_LIMITS = { "trigger" => 200, "response" => 2_000, "reframe" => 500, "validation_note" => 500 }.freeze

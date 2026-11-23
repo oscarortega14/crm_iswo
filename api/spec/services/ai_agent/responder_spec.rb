@@ -341,6 +341,40 @@ RSpec.describe AiAgent::Responder do
     end
   end
 
+  describe "filtro de frases absolutas (validación comercial §18)" do
+    it "una frase absoluta no aprobada no se envía: aviso fijo y pasa a un asesor" do
+      client = FakeOpenaiClient.new({ content: "Te garantizamos la certificación en 3 meses. ¿Agendamos?" })
+
+      result = described_class.call(message: inbound("¿Me certifico seguro?"), client: client)
+
+      expect(result.status).to eq("handoff")
+      expect(result.run.reply_message.body).to eq(described_class::CLAIM_GUARD_REPLY)
+      expect(result.run.handoff_type).to eq("frase_no_aprobada")
+      blocked = result.run.tool_calls.find { |c| c["name"] == "filtro_frases" }
+      expect(blocked["arguments"]).to include("frase" => "Te garantizamos la certificación en 3 meses.")
+      expect(blocked["arguments"]["expresiones"]).to include("certificación asegurada", "garantizado")
+      expect(Notification.find_by(kind: "ai_agent_handoff").body).to include("(Frase no aprobada)")
+    end
+
+    it "«ilimitados» de las preguntas frecuentes aprobadas sí se envía" do
+      tenant.ai_agent_config.update!(faq: "Usuarios: se contemplan usuarios y sedes ilimitados, según el alcance contratado.")
+      reply = "Se contemplan usuarios y sedes ilimitados, según el alcance contratado."
+      result = described_class.call(message: inbound("¿Cuántos usuarios?"), client: FakeOpenaiClient.new({ content: reply }))
+
+      expect(result.status).to eq("replied")
+      expect(result.run.reply_message.body).to eq(reply)
+    end
+
+    it "en la prueba también se bloquea y se ve en las acciones" do
+      result = described_class.preview(tenant: tenant, consent: true,
+                                       messages: [ { "role" => "user", "content" => "¿Tienen soporte?" } ],
+                                       client: FakeOpenaiClient.new({ content: "Sí, soporte en tiempo real 24/7." }))
+
+      expect(result.reply).to eq(described_class::CLAIM_GUARD_REPLY)
+      expect(result.tool_calls.map { |c| c["name"] }).to eq(%w[filtro_frases pasar_a_asesor])
+    end
+  end
+
   describe "trazabilidad (RFC §13)" do
     it "cada respuesta guarda la versión de las instrucciones, la del código y cuánto tardó" do
       msg = inbound("¿Qué hacen?")

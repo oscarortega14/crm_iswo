@@ -14,7 +14,9 @@ module AiAgent
   #    La respuesta pasa por #shape_reply: aviso de autorización, una sola
   #    pregunta por mensaje y ninguna al pasar a un asesor o dar de baja.
   #    Luego por #guard_prices: un precio o porcentaje que no está en la
-  #    información aprobada no se envía y el chat pasa a un asesor.
+  #    información aprobada no se envía y el chat pasa a un asesor. Igual con
+  #    #guard_claims: frases absolutas («garantizado», «100 %», «ilimitado»…)
+  #    que dirección no aprobó (§18).
   # 3. Envía la respuesta por WhatsApp como mensaje automático (texto libre:
   #    siempre contesta a un mensaje reciente del cliente, dentro de las 24 h).
   # 4. Registra todo en AiAgentRun (tokens = costo).
@@ -46,6 +48,8 @@ module AiAgent
     MEDIA_NOTICE = "aviso_multimedia" # se registra como herramienta en AiAgentRun
     PRICE_GUARD = "filtro_precios"     # ídem: respuesta bloqueada por AiAgent::PriceGuard
     PRICE_GUARD_REPLY = "Ese valor te lo confirma una persona de nuestro equipo, que te escribirá pronto."
+    CLAIM_GUARD = "filtro_frases"      # ídem: respuesta bloqueada por AiAgent::ClaimGuard
+    CLAIM_GUARD_REPLY = "Ese detalle te lo confirma una persona de nuestro equipo, que te escribirá pronto."
     MEDIA_IGNORED = %w[sticker].freeze
     ERROR_ALERT_EVERY = 1.hour
     SENTENCE_BREAK = /(?<=[.!?…])\s+/
@@ -114,6 +118,7 @@ module AiAgent
       honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, chat)
       reply = guard_prices(reply, tools, calls, chat)
+      reply = guard_claims(reply, tools, calls)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       return finish(contact, message, "skipped", calls, usage, error: "respuesta vacía") if reply.blank?
@@ -145,6 +150,7 @@ module AiAgent
       honor_advisor_promise(contact, reply, tools, calls)
       reply = shape_reply(reply, tools, history)
       reply = guard_prices(reply, tools, calls, history)
+      reply = guard_claims(reply, tools, calls)
       reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       Result.new(status: tools.handoff ? "handoff" : "replied", reply: reply, tool_calls: calls)
@@ -631,6 +637,28 @@ module AiAgent
                                 "El asistente iba a decir un valor no aprobado: #{finding.sentence.truncate(120)}")
       end
       PRICE_GUARD_REPLY
+    end
+
+    # Validación comercial del 19/11/2026 (§18): «garantizado», «100 %», «sin
+    # costos ocultos», «ilimitado», prometer la certificación… solo salen si
+    # están en la información aprobada (AiAgent::ClaimGuard). Si no, igual que
+    # con los precios: aviso fijo, pasa a un asesor y la frase queda registrada.
+    def guard_claims(reply, tools, calls)
+      finding = ClaimGuard.check(
+        reply, approved: [ @config.business_info, @config.faq, @config.sales_process, @config.objections_text ]
+      )
+      return reply unless finding
+
+      calls << { "name" => CLAIM_GUARD, "automatic" => true,
+                 "arguments" => { "expresiones" => finding.phrases, "frase" => finding.sentence.truncate(300) },
+                 "result" => "No se envió: frase absoluta fuera de la información aprobada" }
+      return OPT_OUT_FALLBACK if tools.opt_out
+
+      unless tools.handoff
+        calls << system_handoff(tools, "frase_no_aprobada",
+                                "El asistente iba a decir algo no aprobado: #{finding.sentence.truncate(120)}")
+      end
+      CLAIM_GUARD_REPLY
     end
 
     # Si le dijo al cliente que un asesor se encargará y no lo pasó, lo pasa: el

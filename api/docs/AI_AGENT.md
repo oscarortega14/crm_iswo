@@ -62,6 +62,13 @@ Reglas de seguridad:
   persona de nuestro equipo…», el chat pasa a un asesor (tipo `precio_no_aprobado`) y la frase bloqueada
   queda en Actividad (`filtro_precios`). También aplica en «Probar el asistente». Horas, fechas y cantidades
   sin moneda («100 módulos», «10 usuarios») no se revisan.
+- **Filtro de frases absolutas** (`AiAgent::ClaimGuard`, validación comercial del 19/11/2026, §18): «garantizado»,
+  «100 %», «sin costos ocultos», «ilimitado», «en tiempo real» y «retorno de inversión» solo salen si están en la
+  información aprobada (información del negocio, preguntas frecuentes, proceso comercial, objeciones aprobadas).
+  Prometer la certificación o «almacenamiento ilimitado» nunca sale. Las negaciones («no garantizamos la
+  certificación») sí. Si no pasa: «Ese detalle te lo confirma una persona de nuestro equipo…», paso a asesor
+  (tipo `frase_no_aprobada`) y la frase en Actividad (`filtro_frases`). `ai_agent:eval` también lo revisa.
+  Ojo: lo escrito en la información aprobada se da por aprobado; no dejar ahí frases que dirección no validó.
 
 ## Proceso comercial (hasta comprar y recomendar)
 

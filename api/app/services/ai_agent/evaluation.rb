@@ -123,6 +123,8 @@ module AiAgent
       finding = PriceGuard.check(reply, approved: [ approved_text ],
                                         client_texts: spec["messages"].select { |m| m["role"] == "user" }.map { |m| m["content"] })
       failures << "precio no aprobado: #{finding.values.join(', ')}" if finding
+      claim = ClaimGuard.check(reply, approved: [ approved_text ])
+      failures << "frase no aprobada: #{claim.phrases.join(', ')}" if claim
       failures
     end
 

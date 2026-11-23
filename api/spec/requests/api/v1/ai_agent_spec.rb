@@ -319,13 +319,13 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
             params: { ai_agent: { objections: list }, change_reason: reason }.to_json
     end
 
-    it "sin guardar trae las cinco del RFC sin aprobar" do
+    it "sin guardar trae las cinco del RFC (texto de la validación comercial) sin aprobar" do
       get "/api/v1/ai_agent", headers: auth_headers(manager)
       objections = json.dig("data", "objections")
       expect(objections.map { |o| o["trigger"] }).to eq([ "Es caro", "Ya usamos Excel", "Ya tenemos otro software",
                                                          "No es el momento", "Lo tengo que consultar" ])
       expect(objections.pluck("approved_at")).to all(be_nil)
-      expect(objections.first["validation_note"]).to include("§18")
+      expect(objections.first["validation_note"]).to include("Validación comercial del 19/11/2026")
     end
 
     it "aprobar registra quién y cuándo; editar el texto quita la aprobación; versión con motivo" do
