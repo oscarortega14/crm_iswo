@@ -21,6 +21,7 @@ module Api
       # GET /api/v1/contacts
       # ?segment=clients|prospects|hot_leads|stale — filtro por métrica rápida
       # ?whatsapp_consent=confirmed|opted_out|unconfirmed|none — ver Contact.filter_by_whatsapp_consent
+      # ?opportunity_status=open|won|lost|none y ?pipeline_stage_id= — ver Contacts::OpportunityFilter
       def index
         scope = policy_scope(Contact).kept
 
@@ -39,6 +40,12 @@ module Api
         if Contact::WHATSAPP_CONSENT_FILTERS.include?(params[:whatsapp_consent])
           scope = scope.filter_by_whatsapp_consent(params[:whatsapp_consent])
         end
+        scope = Contacts::OpportunityFilter.apply(
+          scope,
+          user:     current_user,
+          status:   params[:opportunity_status],
+          stage_id: params[:pipeline_stage_id]
+        )
 
         if (q = params[:q]).present?
           scope = Contacts::EncryptedSearch.apply(scope, q)

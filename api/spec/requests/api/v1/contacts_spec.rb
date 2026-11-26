@@ -103,6 +103,83 @@ RSpec.describe "Api::V1::Contacts", type: :request do
       expect(ids).not_to include(bare.id)
     end
 
+    describe "filtro por oportunidades (opportunity_status / pipeline_stage_id)" do
+      let(:viewer) { create(:user, :viewer, tenant: tenant) }
+      let(:pipe) { create(:pipeline_with_stages, tenant: tenant) }
+      let(:discovery) { pipe.pipeline_stages.find_by(name: "Discovery") }
+      let(:proposal)  { pipe.pipeline_stages.find_by(name: "Proposal") }
+      let(:won_stage) { pipe.pipeline_stages.find_by(closed_won: true) }
+
+      def opp_for(contact, stage:, status: "new_lead", owner: manager)
+        create(:opportunity, tenant: tenant, contact: contact, owner_user: owner,
+               pipeline: pipe, pipeline_stage: stage, status: status)
+      end
+
+      let!(:open_contact) { create(:contact, tenant: tenant, first_name: "Abierta").tap { |c| opp_for(c, stage: proposal) } }
+      let!(:won_contact)  { create(:contact, tenant: tenant, first_name: "Ganada").tap { |c| opp_for(c, stage: won_stage, status: "won") } }
+      let!(:lost_contact) { create(:contact, tenant: tenant, first_name: "Perdida").tap { |c| opp_for(c, stage: discovery, status: "lost") } }
+
+      def ids_for(query, user: manager)
+        get "/api/v1/contacts?#{query}", headers: auth_headers(user)
+        expect(response).to have_http_status(:ok)
+        json["data"].map { |d| d["id"].to_i }
+      end
+
+      it "open = con al menos una oportunidad abierta" do
+        expect(ids_for("opportunity_status=open")).to eq([ open_contact.id ])
+      end
+
+      it "won = con oportunidad ganada" do
+        expect(ids_for("opportunity_status=won")).to eq([ won_contact.id ])
+      end
+
+      it "lost = con oportunidad perdida" do
+        expect(ids_for("opportunity_status=lost")).to eq([ lost_contact.id ])
+      end
+
+      it "none = sin oportunidades (ignora descartadas y fusionadas)" do
+        discarded = create(:contact, tenant: tenant, first_name: "Descartada")
+        opp_for(discarded, stage: discovery).discard
+        merged = create(:contact, tenant: tenant, first_name: "Fusionada")
+        opp_for(merged, stage: discovery, status: "merged")
+
+        expect(ids_for("opportunity_status=none"))
+          .to match_array([ contact_a.id, contact_b.id, discarded.id, merged.id ])
+      end
+
+      it "pipeline_stage_id = con oportunidad en esa etapa" do
+        expect(ids_for("pipeline_stage_id=#{proposal.id}")).to eq([ open_contact.id ])
+        expect(ids_for("pipeline_stage_id=#{discovery.id}")).to eq([ lost_contact.id ])
+      end
+
+      it "combina estado y etapa" do
+        expect(ids_for("opportunity_status=open&pipeline_stage_id=#{discovery.id}")).to be_empty
+      end
+
+      it "ignora estados desconocidos" do
+        expect(ids_for("opportunity_status=x").size).to eq(5)
+      end
+
+      it "viewer también puede filtrar" do
+        expect(ids_for("opportunity_status=won", user: viewer)).to eq([ won_contact.id ])
+      end
+
+      it "consultor: solo cuenta sus oportunidades" do
+        mine = create(:contact, tenant: tenant, owner_user: consultant, first_name: "Mia")
+        opp_for(mine, stage: proposal, owner: consultant)
+        # Contacto sin dueño (visible) con oportunidad abierta de otro usuario.
+        shared = create(:contact, tenant: tenant, first_name: "Compartido")
+        opp_for(shared, stage: proposal)
+
+        open_ids = ids_for("opportunity_status=open", user: consultant)
+        expect(open_ids).to include(mine.id)
+        expect(open_ids).not_to include(shared.id, open_contact.id)
+
+        stage_ids = ids_for("pipeline_stage_id=#{proposal.id}", user: consultant)
+        expect(stage_ids).to eq([ mine.id ])
+      end
+    end
+
     describe "filtro whatsapp_consent" do
       let!(:confirmed) do
         create(:contact, tenant: tenant, first_name: "Confirmo").tap { |c| c.mark_whatsapp_opt_in!(source: "reply_confirm") }
