@@ -63,7 +63,11 @@ RSpec.describe "Api::V1::Contacts", type: :request do
 
   describe "GET /api/v1/contacts" do
     let!(:contact_a) { create(:contact, tenant: tenant, first_name: "Ana") }
-    let!(:contact_b) { create(:contact, tenant: tenant, first_name: "Beto") }
+    # Apellido y correo fijos: con los de Faker («Santana», «juliana@…») la búsqueda
+    # ?q=Ana también traía a Beto y el spec fallaba al azar (CI #201).
+    let!(:contact_b) do
+      create(:contact, tenant: tenant, first_name: "Beto", last_name: "Pérez", email: "beto.perez@example.com")
+    end
 
     it "200 con lista paginada JSON:API" do
       get "/api/v1/contacts", headers: auth_headers(manager)
