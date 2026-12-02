@@ -188,6 +188,98 @@ RSpec.describe "Api::V1::Opportunities", type: :request do
       expect(created.bant_score).to be > 0
     end
 
+    describe "fuente (origen) del lead" do
+      let!(:web)      { create(:lead_source, tenant: tenant, name: "Web") }
+      let!(:linkedin) { create(:lead_source, tenant: tenant, name: "LinkedIn") }
+
+      before { own_opp.update_columns(lead_source_id: web.id) }
+
+      it "el consultor cambia la fuente de su oportunidad y el historial guarda los nombres" do
+        patch "/api/v1/opportunities/#{own_opp.id}",
+              params: { opportunity: { lead_source_id: linkedin.id } }.to_json,
+              headers: auth_headers(consultant)
+
+        expect(response).to have_http_status(:ok)
+        expect(own_opp.reload.lead_source_id).to eq(linkedin.id)
+        log = own_opp.opportunity_logs.where(action: "update").last
+        expect(log.changes_data["origen"]).to eq("from" => "Web", "to" => "LinkedIn")
+        expect(log.changes_data).not_to have_key("lead_source_id")
+      end
+
+      it "se puede dejar sin fuente" do
+        patch "/api/v1/opportunities/#{own_opp.id}",
+              params: { opportunity: { lead_source_id: nil } }.to_json,
+              headers: auth_headers(manager)
+
+        expect(response).to have_http_status(:ok)
+        expect(own_opp.reload.lead_source_id).to be_nil
+      end
+
+      it "rechaza una fuente de otro tenant" do
+        other = create(:tenant)
+        foreign_source = ActsAsTenant.with_tenant(other) { create(:lead_source, tenant: other) }
+
+        patch "/api/v1/opportunities/#{own_opp.id}",
+              params: { opportunity: { lead_source_id: foreign_source.id } }.to_json,
+              headers: auth_headers(manager)
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(own_opp.reload.lead_source_id).to eq(web.id)
+
+        post "/api/v1/opportunities",
+             params: { opportunity: { contact_id: contact.id, pipeline_stage_id: stage.id,
+                                      lead_source_id: foreign_source.id } }.to_json,
+             headers: auth_headers(manager)
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+
+      it "«Otro»: el consultor escribe una fuente nueva y se crea en el tenant" do
+        expect {
+          patch "/api/v1/opportunities/#{own_opp.id}",
+                params: { opportunity: { lead_source_name: "  Feria Corferias 2026 " } }.to_json,
+                headers: auth_headers(consultant)
+        }.to change { tenant.lead_sources.count }.by(1)
+          .and change { AuditEvent.where(entity_type: "LeadSource", action: "create").count }.by(1)
+
+        expect(response).to have_http_status(:ok)
+        source = tenant.lead_sources.find_by!(name: "Feria Corferias 2026")
+        expect(source).to have_attributes(kind: "manual", active: true)
+        expect(own_opp.reload.lead_source_id).to eq(source.id)
+        log = own_opp.opportunity_logs.where(action: "update").last
+        expect(log.changes_data["origen"]).to eq("from" => "Web", "to" => "Feria Corferias 2026")
+      end
+
+      it "«Otro» con el nombre de una fuente existente la reutiliza (sin distinguir mayúsculas)" do
+        expect {
+          patch "/api/v1/opportunities/#{own_opp.id}",
+                params: { opportunity: { lead_source_name: "linkedin" } }.to_json,
+                headers: auth_headers(consultant)
+        }.not_to change { tenant.lead_sources.count }
+
+        expect(response).to have_http_status(:ok)
+        expect(own_opp.reload.lead_source_id).to eq(linkedin.id)
+      end
+
+      it "«Otro» no crea nada si el usuario no puede editar la oportunidad" do
+        expect {
+          patch "/api/v1/opportunities/#{foreign_opp.id}",
+                params: { opportunity: { lead_source_name: "Intruso" } }.to_json,
+                headers: auth_headers(consultant)
+        }.not_to change { tenant.lead_sources.count }
+        expect(response).to have_http_status(:not_found)
+      end
+
+      it "el viewer no puede cambiarla" do
+        viewer = create(:user, :viewer, tenant: tenant)
+        patch "/api/v1/opportunities/#{own_opp.id}",
+              params: { opportunity: { lead_source_id: linkedin.id } }.to_json,
+              headers: auth_headers(viewer)
+
+        expect(response.status).to be_in([403, 404])
+        expect(own_opp.reload.lead_source_id).to eq(web.id)
+      end
+    end
+
     it "recalcula BANT al cambiar estimated_value" do
       own_opp.update_columns(bant_score: 0, estimated_value: 0)
 

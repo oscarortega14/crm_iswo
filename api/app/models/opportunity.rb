@@ -72,6 +72,7 @@ class Opportunity < ApplicationRecord
             numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 100 }
   validates :currency, length: { is: 3 }
   validate  :stage_belongs_to_pipeline
+  validate  :lead_source_belongs_to_tenant
 
   # Flags de control para recálculo BANT (controller / factories / jobs internos).
   attr_accessor :preserve_temperature_on_bant_recalc, :skip_bant_recalc
@@ -182,6 +183,14 @@ class Opportunity < ApplicationRecord
     return if pipeline_stage.blank? || pipeline.blank?
 
     errors.add(:pipeline_stage, "no pertenece al pipeline indicado") if pipeline_stage.pipeline_id != pipeline_id
+  end
+
+  # Sin esto se podía guardar el id de una fuente de otro tenant (al crear, editar o importar).
+  def lead_source_belongs_to_tenant
+    return if lead_source_id.blank? || !will_save_change_to_lead_source_id?
+
+    exists = ActsAsTenant.without_tenant { LeadSource.exists?(id: lead_source_id, tenant_id: tenant_id) }
+    errors.add(:lead_source, "no pertenece a esta empresa") unless exists
   end
 
   def track_close_transition

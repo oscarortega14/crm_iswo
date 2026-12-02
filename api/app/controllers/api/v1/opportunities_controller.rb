@@ -115,6 +115,7 @@ module Api
         before_stage_id = @opportunity.pipeline_stage_id
         bant_in = params.dig(:opportunity, :bant_data).present?
         attrs = update_params.to_h
+        resolve_lead_source_name!(attrs)
         stage_in_request = stage_id_in_attrs?(attrs)
         apply_stage_status!(attrs)
         @opportunity.preserve_temperature_on_bant_recalc = temperature_param_explicit?
@@ -133,7 +134,7 @@ module Api
           )
           recalc_temp = !temperature_param_explicit? && !bant_recalc && !auto_queued
           @opportunity.touch_activity!(recalc_temperature: recalc_temp)
-          log_action!("update", changes)
+          log_action!("update", with_lead_source_names(changes))
           if @opportunity.pipeline_stage_id != before_stage_id
             notify_stage_change!(
               from_stage: from_stage,
@@ -481,7 +482,7 @@ module Api
       def update_params
         params.require(:opportunity).permit(
           :title, :notes, :estimated_value, :temperature,
-          :expected_close_date, :lost_reason, :lead_source_id,
+          :expected_close_date, :lost_reason, :lead_source_id, :lead_source_name,
           :pipeline_stage_id,
           custom_fields: {},
           bant_data: {
@@ -610,6 +611,41 @@ module Api
         keys.each_with_object({}) do |k, h|
           h[k] = { from: before[k], to: after[k] } if before[k] != after[k]
         end
+      end
+
+      # Origen «Otro» en la ficha: `lead_source_name` reutiliza la fuente del tenant con ese
+      # nombre (sin distinguir mayúsculas) o la crea como manual. Quien puede editar la
+      # oportunidad puede hacerlo, aunque no pueda gestionar el catálogo en Ajustes.
+      def resolve_lead_source_name!(attrs)
+        name = attrs.delete("lead_source_name").to_s.squish.truncate(80, omission: "")
+        return if name.blank?
+
+        attrs["lead_source_id"] = find_or_create_lead_source!(name).id
+      end
+
+      def find_or_create_lead_source!(name)
+        existing = current_tenant.lead_sources.find_by("LOWER(name) = ?", name.downcase)
+        return existing if existing
+
+        source = current_tenant.lead_sources.create!(name: name, kind: "manual", active: true)
+        AuditLogger.record_entity!(
+          tenant: current_tenant, user: current_user, action: "create", entity: source,
+          metadata: { name: source.name, via: "opportunity_other_source", opportunity_id: @opportunity.id },
+          ip_address: request.remote_ip, user_agent: request.user_agent
+        )
+        source
+      rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+        # Otro usuario la creó al mismo tiempo.
+        current_tenant.lead_sources.find_by!("LOWER(name) = ?", name.downcase)
+      end
+
+      # En el historial, el cambio de fuente se lee «origen: Web → LinkedIn» en vez de ids.
+      def with_lead_source_names(changes)
+        ids = changes["lead_source_id"]
+        return changes unless ids
+
+        names = current_tenant.lead_sources.where(id: ids.values_at(:from, :to).compact).pluck(:id, :name).to_h
+        changes.except("lead_source_id").merge("origen" => { from: names[ids[:from]], to: names[ids[:to]] })
       end
 
       def flag_duplicates_for!(opportunity, contact)

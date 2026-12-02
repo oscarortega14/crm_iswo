@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  Loader2,
   Mail,
   MapPin,
   Pencil,
@@ -18,7 +19,10 @@ import {
   UserRound,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { mailtoHref, telHref } from '@/lib/contactChannels'
+import { activeLeadSourcesQueryKey, fetchActiveLeadSources } from '@/lib/leadSourceApi'
 import type { ContactSummary } from '@/lib/contactApi'
 import { getCompanyLabel } from '@/lib/contactApi'
 import { fetchFieldDefinitions, fieldValueUrl, formatFieldValue } from '@/lib/fieldDefinitions'
@@ -83,6 +87,125 @@ export interface OpportunityLeadSummaryProps {
   contactDetail?: ContactSummary | null
   canEditLead?: boolean
   onEditLead?: () => void
+  /** Quien puede editar la oportunidad puede cambiar su origen (fuente). */
+  canEditSource?: boolean
+  onChangeSource?: (change: LeadSourceChange) => void
+  savingSource?: boolean
+}
+
+/** `sourceId: null` = sin origen; `name` = «Otro» escrito a mano (el API crea o reutiliza la fuente). */
+export type LeadSourceChange = { sourceId: string | null } | { name: string }
+
+const NO_SOURCE = '__none'
+const OTHER_SOURCE = '__other'
+
+/** «Origen:» editable en la ficha: fuentes activas del tenant + la actual aunque esté inactiva + «Otro…». */
+function LeadSourcePicker({
+  sourceId,
+  fallbackLabel,
+  saving,
+  onChange,
+}: {
+  sourceId?: string
+  fallbackLabel?: string
+  saving?: boolean
+  onChange: (change: LeadSourceChange) => void
+}) {
+  const { data: sources = [], isLoading } = useQuery({
+    queryKey: activeLeadSourcesQueryKey(),
+    queryFn: fetchActiveLeadSources,
+    staleTime: 60 * 1000,
+  })
+  const [otherOpen, setOtherOpen] = useState(false)
+  const [otherName, setOtherName] = useState('')
+  const current = sourceId ? String(sourceId) : undefined
+  const missingCurrent = current && !isLoading && !sources.some((s) => s.id === current)
+
+  const saveOther = () => {
+    const name = otherName.trim()
+    if (!name) return
+    const existing = sources.find((s) => s.name.trim().toLowerCase() === name.toLowerCase())
+    if (existing) {
+      if (existing.id !== current) onChange({ sourceId: existing.id })
+    } else {
+      onChange({ name })
+    }
+    setOtherOpen(false)
+    setOtherName('')
+  }
+
+  if (otherOpen) {
+    return (
+      <form
+        className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+        onSubmit={(e) => {
+          e.preventDefault()
+          saveOther()
+        }}
+      >
+        <Radio className="size-3.5 shrink-0" />
+        <span className="shrink-0">Origen:</span>
+        <Input
+          autoFocus
+          value={otherName}
+          maxLength={80}
+          placeholder="Escribe el origen (ej. Feria Corferias)"
+          aria-label="Otro origen del lead"
+          className="h-8 w-44 text-xs"
+          onChange={(e) => setOtherName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setOtherOpen(false)
+          }}
+        />
+        <Button type="submit" size="sm" className="h-8" disabled={!otherName.trim()}>
+          Guardar
+        </Button>
+        <Button type="button" size="sm" variant="ghost" className="h-8" onClick={() => setOtherOpen(false)}>
+          Cancelar
+        </Button>
+      </form>
+    )
+  }
+
+  return (
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <Radio className="size-3.5 shrink-0" />
+      <span className="shrink-0">Origen:</span>
+      <Select
+        value={current ?? ''}
+        disabled={saving || isLoading}
+        onValueChange={(v) => {
+          if (v === OTHER_SOURCE) {
+            setOtherOpen(true)
+            return
+          }
+          const next = v === NO_SOURCE ? null : v
+          if (next !== (current ?? null)) onChange({ sourceId: next })
+        }}
+      >
+        <SelectTrigger
+          size="sm"
+          aria-label="Origen del lead"
+          className="w-auto min-w-0 max-w-[14rem] text-xs font-medium text-foreground"
+        >
+          <SelectValue placeholder={fallbackLabel || 'Sin origen'} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NO_SOURCE}>Sin origen</SelectItem>
+          {missingCurrent && (
+            <SelectItem value={current}>{fallbackLabel || 'Origen actual'} (inactivo)</SelectItem>
+          )}
+          {sources.map((s) => (
+            <SelectItem key={s.id} value={s.id}>
+              {s.name}
+            </SelectItem>
+          ))}
+          <SelectItem value={OTHER_SOURCE}>Otro…</SelectItem>
+        </SelectContent>
+      </Select>
+      {saving && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+    </div>
+  )
 }
 
 export function OpportunityLeadSummary({
@@ -90,6 +213,9 @@ export function OpportunityLeadSummary({
   contactDetail,
   canEditLead,
   onEditLead,
+  canEditSource,
+  onChangeSource,
+  savingSource,
 }: OpportunityLeadSummaryProps) {
   const name =
     contactDetail?.fullName?.trim() ||
@@ -268,11 +394,20 @@ export function OpportunityLeadSummary({
           </dl>
         )}
 
-        {source && (
-          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Radio className="size-3.5 shrink-0" />
-            Origen: {source}
-          </p>
+        {canEditSource && onChangeSource ? (
+          <LeadSourcePicker
+            sourceId={opportunity.source_id}
+            fallbackLabel={source}
+            saving={savingSource}
+            onChange={onChangeSource}
+          />
+        ) : (
+          source && (
+            <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+              <Radio className="size-3.5 shrink-0" />
+              Origen: {source}
+            </p>
+          )
         )}
 
         {contactNotes && (

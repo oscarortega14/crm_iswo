@@ -289,6 +289,14 @@ describe('toOpportunityUpdatePayload', () => {
     expect(Object.keys(payload)).toEqual(['notes'])
   })
 
+  it('origen: source_id → lead_source_id (vacío = null) y «Otro» → lead_source_name', () => {
+    expect(toOpportunityUpdatePayload({ source_id: '7' })).toEqual({ lead_source_id: '7' })
+    expect(toOpportunityUpdatePayload({ source_id: '' })).toEqual({ lead_source_id: null })
+    expect(toOpportunityUpdatePayload({ lead_source_name: 'Feria Corferias' })).toEqual({
+      lead_source_name: 'Feria Corferias',
+    })
+  })
+
   it('mapea stage_id → pipeline_stage_id', () => {
     const payload = toOpportunityUpdatePayload({ stage_id: '99' })
     expect(payload.pipeline_stage_id).toBe('99')

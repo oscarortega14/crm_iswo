@@ -22,13 +22,14 @@ import {
   invalidateNotificationsQueries,
   queryKeys,
 } from '@/lib/queryClient'
+import { activeLeadSourcesQueryKey, fetchActiveLeadSources } from '@/lib/leadSourceApi'
 import { debounce, formatDate } from '@/lib/utils'
 import { TemperatureSelector } from './TemperatureSelector'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
-import type { LeadSource, Opportunity, TenantFieldDefinition } from '@/types'
+import type { Opportunity, TenantFieldDefinition } from '@/types'
 
 function mapFieldDefs(raw: unknown): TenantFieldDefinition[] {
   const items = (raw as { data?: unknown[] })?.data ?? []
@@ -123,18 +124,8 @@ export function QuickAddOpportunity({
   })
 
   const { data: leadSources } = useQuery({
-    queryKey: ['leadSources', 'active'] as const,
-    queryFn: async (): Promise<LeadSource[]> => {
-      const response = await api.get('/lead_sources', { params: { active: true } })
-      return jsonApiPrimaryList(response.data).map((r) => ({
-        id: String(r.id),
-        name: String(r.attributes?.name ?? ''),
-        kind: String(r.attributes?.kind ?? 'manual') as LeadSource['kind'],
-        active: Boolean(r.attributes?.active ?? true),
-        opportunities_count: Number(r.attributes?.opportunities_count ?? 0),
-        created_at: String(r.attributes?.created_at ?? ''),
-      }))
-    },
+    queryKey: activeLeadSourcesQueryKey(),
+    queryFn: fetchActiveLeadSources,
     enabled: open,
     staleTime: 60 * 1000,
   })

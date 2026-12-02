@@ -338,6 +338,7 @@ export function OpportunitySlideOver({
     mutationFn: async (
       data: Partial<Opportunity> & {
         bant_data?: Record<string, { score?: number; answer?: string }>
+        lead_source_name?: string
       },
     ) => {
       const payload = toOpportunityUpdatePayload(data)
@@ -634,6 +635,24 @@ export function OpportunitySlideOver({
                       contactDetail={contactForLead}
                       canEditLead={canEditLead}
                       onEditLead={() => setEditContactOpen(true)}
+                      canEditSource={canEditBusiness}
+                      savingSource={
+                        updateMutation.isPending &&
+                        (updateMutation.variables?.source_id !== undefined ||
+                          updateMutation.variables?.lead_source_name !== undefined)
+                      }
+                      onChangeSource={(change) =>
+                        updateMutation.mutate(
+                          'name' in change
+                            ? { lead_source_name: change.name }
+                            : { source_id: change.sourceId ?? '' },
+                          {
+                            // «Otro» pudo crear una fuente nueva: que aparezca en las listas.
+                            onSuccess: () =>
+                              void queryClient.invalidateQueries({ queryKey: queryKeys.leadSources.all }),
+                          },
+                        )
+                      }
                     />
 
                     <Separator />

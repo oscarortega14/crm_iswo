@@ -378,9 +378,12 @@ export function mapOpportunityLogResource(
 export function toOpportunityUpdatePayload(
   patch: Partial<Opportunity> & {
     bant_data?: Record<string, { score?: number; answer?: string } | unknown>
+    /** Origen «Otro»: el API reutiliza la fuente con ese nombre o la crea. */
+    lead_source_name?: string
   },
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
+  if (patch.lead_source_name !== undefined) out.lead_source_name = patch.lead_source_name
   if (patch.notes !== undefined) out.notes = patch.notes
   if (patch.estimated_value !== undefined) out.estimated_value = patch.estimated_value
   if (patch.status !== undefined) out.status = patch.status

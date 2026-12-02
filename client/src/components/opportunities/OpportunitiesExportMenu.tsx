@@ -23,13 +23,11 @@ import {
   downloadOpportunitiesExport,
   enqueueOpportunitiesExport,
   triggerBlobDownload,
-  jsonApiPrimaryList,
   type OpportunityExportFormat,
 } from '@/lib/opportunityApi'
 import { formatRailsError } from '@/lib/api'
-import api from '@/lib/api'
+import { activeLeadSourcesQueryKey, fetchActiveLeadSources } from '@/lib/leadSourceApi'
 import { useAuthStore } from '@/stores/auth'
-import type { LeadSource } from '@/types'
 
 const DATE_RANGE_OPTIONS = [
   { value: 'all',     label: 'Cualquier fecha' },
@@ -68,18 +66,8 @@ export function OpportunitiesExportMenu({
   const [sourceId, setSourceId]   = useState('')
 
   const { data: leadSources = [] } = useQuery({
-    queryKey: ['leadSources', 'active'],
-    queryFn: async (): Promise<LeadSource[]> => {
-      const res = await api.get('/lead_sources', { params: { active: true } })
-      return jsonApiPrimaryList(res.data).map((r) => ({
-        id:                  String(r.id),
-        name:                String(r.attributes?.name ?? ''),
-        kind:                String(r.attributes?.kind ?? 'manual') as LeadSource['kind'],
-        active:              Boolean(r.attributes?.active ?? true),
-        opportunities_count: Number(r.attributes?.opportunities_count ?? 0),
-        created_at:          String(r.attributes?.created_at ?? ''),
-      }))
-    },
+    queryKey: activeLeadSourcesQueryKey(),
+    queryFn: fetchActiveLeadSources,
     enabled: open,
     staleTime: 60 * 1000,
   })
