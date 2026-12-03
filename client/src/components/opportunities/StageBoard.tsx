@@ -1,5 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Bell, CheckCircle2, Clock } from 'lucide-react'
+import {
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  pointerWithin,
+  rectIntersection,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
 import { cn, formatCurrency } from '@/lib/utils'
 import { daysInStageLabel, nextAdvanceStage } from '@/lib/opportunityVisuals'
 import { Button } from '@/components/ui/button'
@@ -32,9 +46,18 @@ function initials(name?: string): string {
     .join('')
 }
 
+/** Prioriza la columna bajo el puntero; si no hay (entre columnas), la que más se cruza. */
+const stageCollision: CollisionDetection = (args) => {
+  const hits = pointerWithin(args)
+  return hits.length > 0 ? hits : rectIntersection(args)
+}
+
 /**
  * Tablero de oportunidades con botón «Pasar a …» en cada tarjeta para avanzar a
  * la siguiente etapa con un toque (el cierre ganado pide confirmación).
+ * En computador también se arrastra la tarjeta a cualquier columna (solo con
+ * mouse: en celular arrastrar chocaría con deslizar entre etapas). Soltar en
+ * una etapa de cierre (ganada/perdida) pide confirmación.
  * - Celular (< md): una etapa a la vez, pestañas arriba y deslizar para cambiar.
  * - Computador (≥ md): una columna por etapa, lado a lado (scroll horizontal si
  *   no caben), sin pestañas. Mismo DOM: solo cambian las clases.
@@ -47,6 +70,10 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
   const { canMove, moveStage, isPending } = useOpportunityStageMove(pipeline)
   const [current, setCurrent] = useState(0)
   const [confirm, setConfirm] = useState<{ opp: Opportunity; stage: PipelineStage } | null>(null)
+  const [dragging, setDragging] = useState<Opportunity | null>(null)
+  // Solo mouse (sin TouchSensor): en pantallas táctiles se usa el botón. La
+  // distancia mínima deja que un clic normal siga abriendo la tarjeta.
+  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }))
   const pagerRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
 
@@ -94,6 +121,19 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
     else moveStage(opp, stage.id)
   }
 
+  const onDragStart = ({ active }: DragStartEvent) => {
+    setDragging(opportunities.find((o) => o.id === active.id) ?? null)
+  }
+
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    setDragging(null)
+    const opp = opportunities.find((o) => o.id === active.id)
+    const stage = stages.find((s) => s.id === over?.id)
+    if (!opp || !stage || stage.id === opp.stage_id || !canMove(opp)) return
+    if (stage.is_closed_won || stage.is_closed_lost) setConfirm({ opp, stage })
+    else moveStage(opp, stage.id)
+  }
+
   if (!stages.length) {
     return (
       <div className="flex h-full items-center justify-center p-8">
@@ -103,6 +143,13 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
   }
 
   return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={stageCollision}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => setDragging(null)}
+    >
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         ref={tabsRef}
@@ -159,11 +206,10 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
           )
           const next = nextAdvanceStage(stages, stage.id)
           return (
-            <section
+            <StageColumn
               key={stage.id}
-              role="tabpanel"
-              aria-label={stage.name}
-              className="w-full shrink-0 snap-start overflow-y-auto px-3 pb-6 pt-3 sm:px-4 md:w-auto md:min-w-[230px] md:flex-1 md:overflow-x-hidden md:rounded-xl md:border md:bg-muted/40 md:px-2.5 md:pb-3 md:pt-2.5"
+              stage={stage}
+              dropActive={dragging != null && dragging.stage_id !== stage.id}
             >
               <div className="mb-2.5 flex items-baseline justify-between gap-2">
                 <h3 className="flex min-w-0 items-center gap-1.5 text-[15px] font-semibold md:text-sm">
@@ -186,9 +232,10 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-[minmax(0,1fr)] md:gap-2">
                   {items.map((opp) => (
-                    <StageOpportunityCard
+                    <DraggableStageCard
                       key={opp.id}
                       opportunity={opp}
+                      draggable={canMove(opp) && !isPending}
                       next={canMove(opp) ? next : null}
                       disabled={isPending}
                       onOpen={() => onSelectOpportunity(opp.id)}
@@ -197,18 +244,33 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
                   ))}
                 </div>
               )}
-            </section>
+            </StageColumn>
           )
         })}
       </div>
+
+      <DragOverlay dropAnimation={null}>
+        {dragging && (
+          <div className="w-[260px] rotate-2 cursor-grabbing shadow-xl">
+            <StageOpportunityCard
+              opportunity={dragging}
+              next={null}
+              disabled
+              onOpen={() => {}}
+              onAdvance={() => {}}
+            />
+          </div>
+        )}
+      </DragOverlay>
 
       <AlertDialog open={confirm != null} onOpenChange={(open) => !open && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>¿Marcar «{confirm?.stage.name}»?</AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm?.opp.contact_name} quedará como negocio ganado. Si fue un error, puedes
-              moverla de nuevo desde su ficha.
+              {confirm?.opp.contact_name} quedará como negocio{' '}
+              {confirm?.stage.is_closed_lost ? 'perdido' : 'ganado'}. Si fue un error, puedes moverla de
+              nuevo arrastrándola o desde su ficha.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -219,12 +281,41 @@ export function StageBoard({ opportunities, pipeline, onSelectOpportunity }: Sta
                 setConfirm(null)
               }}
             >
-              Sí, marcar como ganada
+              Sí, marcar como {confirm?.stage.is_closed_lost ? 'perdida' : 'ganada'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>
+    </DndContext>
+  )
+}
+
+/** Columna (o página en celular) de una etapa; recibe tarjetas arrastradas. */
+function StageColumn({
+  stage,
+  dropActive,
+  children,
+}: {
+  stage: PipelineStage
+  /** Hay una tarjeta de otra etapa en el aire. */
+  dropActive: boolean
+  children: ReactNode
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: stage.id })
+  return (
+    <section
+      ref={setNodeRef}
+      role="tabpanel"
+      aria-label={stage.name}
+      className={cn(
+        'w-full shrink-0 snap-start overflow-y-auto px-3 pb-6 pt-3 transition-colors sm:px-4 md:w-auto md:min-w-[230px] md:flex-1 md:overflow-x-hidden md:rounded-xl md:border md:bg-muted/40 md:px-2.5 md:pb-3 md:pt-2.5',
+        dropActive && 'md:border-dashed',
+        dropActive && isOver && 'md:border-solid md:border-primary md:bg-primary/10',
+      )}
+    >
+      {children}
+    </section>
   )
 }
 
@@ -237,6 +328,21 @@ interface StageOpportunityCardProps {
   onAdvance: (stage: PipelineStage) => void
 }
 
+/** Tarjeta del tablero que se puede arrastrar a otra etapa (computador, con permiso). */
+function DraggableStageCard({ draggable, ...props }: StageOpportunityCardProps & { draggable: boolean }) {
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: props.opportunity.id, disabled: !draggable })
+  return (
+    <div
+      ref={setNodeRef}
+      {...listeners}
+      aria-roledescription={draggable ? 'tarjeta arrastrable' : undefined}
+      className={cn('min-w-0', draggable && 'md:cursor-grab', isDragging && 'opacity-40')}
+    >
+      <StageOpportunityCard {...props} />
+    </div>
+  )
+}
+
 function StageOpportunityCard({ opportunity: opp, next, disabled, onOpen, onAdvance }: StageOpportunityCardProps) {
   const days = daysInStageLabel(opp.updated_at)
   const value = Number.isFinite(Number(opp.estimated_value)) ? Number(opp.estimated_value) : 0
@@ -246,7 +352,7 @@ function StageOpportunityCard({ opportunity: opp, next, disabled, onOpen, onAdva
   return (
     <article
       className={cn(
-        'grid min-w-0 grid-cols-[minmax(0,1fr)] content-between gap-2 rounded-xl border bg-card p-3 shadow-sm',
+        'grid h-full min-w-0 grid-cols-[minmax(0,1fr)] content-between gap-2 rounded-xl border bg-card p-3 shadow-sm',
         opp.status === 'lost' && 'opacity-60',
         opp.status === 'won' && 'border-green-500/40',
         opp.from_network && 'border-indigo-500/35',

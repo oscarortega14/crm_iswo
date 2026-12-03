@@ -41,6 +41,11 @@ class ContactSerializer < ApplicationSerializer
     c.has_attribute?(:source_label) ? c[:source_label] : nil
   end
 
+  # Datos de contactos fusionados que no cabían en este (ver Contacts::Merger).
+  attribute :merged_data do |c|
+    c.has_attribute?(:merged_data_ciphertext) && c[:merged_data_ciphertext].present? ? c.merged_data_safe : []
+  end
+
   # Todas las vías por las que llegó (incluye las de contactos fusionados).
   attribute :origins do |c|
     c.has_attribute?(:origins) ? Array(c[:origins]) : []

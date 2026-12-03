@@ -786,4 +786,67 @@ RSpec.describe "Api::V1::Contacts", type: :request do
       expect(Contact.unscoped.find(erasable.id)).to have_attributes(first_name: "Datos eliminados", email: nil)
     end
   end
+
+  describe "POST /api/v1/contacts/merge" do
+    let(:admin) { create(:user, :admin, tenant: tenant) }
+    let(:pipe) { create(:pipeline_with_stages, tenant: tenant) }
+    let!(:principal) do
+      create(:contact, tenant: tenant, first_name: "Ana", last_name: "Ruiz", email: "ana@acme.com", phone_e164: nil)
+    end
+    let!(:copia1) do
+      create(:contact, tenant: tenant, first_name: "Ana", last_name: "Ruiz", email: "ana.ruiz@gmail.com", phone_e164: nil)
+    end
+    let!(:copia2) { create(:contact, tenant: tenant, first_name: "Ana R.", phone_e164: "+573001234567") }
+
+    def merge!(user, survivor_id:, ids:)
+      post "/api/v1/contacts/merge", params: { survivor_id: survivor_id, ids: ids }.to_json,
+                                     headers: auth_headers(user)
+    end
+
+    it "manager fusiona los seleccionados en el principal y conserva todo" do
+      opp = create(:opportunity, :skip_bant_recalc, tenant: tenant, contact: copia1, pipeline: pipe,
+                                                    pipeline_stage: pipe.pipeline_stages.first)
+
+      merge!(manager, survivor_id: principal.id, ids: [ principal.id, copia1.id, copia2.id ])
+
+      expect(response).to have_http_status(:ok)
+      expect(json.dig("data", "id")).to eq(principal.id.to_s)
+      expect(json.dig("data", "attributes", "phone_e164")).to eq("+573001234567")
+      merged = json.dig("data", "attributes", "merged_data")
+      expect(merged.map { |e| e["contact_id"] }).to contain_exactly(copia1.id, copia2.id)
+      expect(merged.find { |e| e["contact_id"] == copia1.id }.dig("fields", "email")).to eq("ana.ruiz@gmail.com")
+      expect(opp.reload.contact_id).to eq(principal.id)
+      expect(copia1.reload).to be_discarded
+      expect(copia2.reload).to be_discarded
+      expect(AuditEvent.where(action: "contact.merge", entity_id: principal.id).count).to eq(2)
+    end
+
+    it "consultor y viewer no pueden fusionar" do
+      viewer = create(:user, :viewer, tenant: tenant)
+      [ consultant, viewer ].each do |user|
+        merge!(user, survivor_id: principal.id, ids: [ copia1.id ])
+        expect(response).to have_http_status(:forbidden)
+      end
+      expect(copia1.reload).to be_kept
+    end
+
+    it "pide al menos 2 contactos y como máximo 20" do
+      merge!(admin, survivor_id: principal.id, ids: [ principal.id ])
+      expect(response).to have_http_status(:bad_request)
+
+      merge!(admin, survivor_id: principal.id, ids: (1..25).to_a)
+      expect(response).to have_http_status(:bad_request)
+    end
+
+    it "no fusiona contactos de otra empresa ni ya eliminados (y no cambia nada)" do
+      ajeno = ActsAsTenant.without_tenant { create(:contact, tenant: create(:tenant), first_name: "Ajeno") }
+      merge!(admin, survivor_id: principal.id, ids: [ copia1.id, ajeno.id ])
+      expect(response).to have_http_status(:not_found)
+
+      copia2.discard
+      merge!(admin, survivor_id: principal.id, ids: [ copia1.id, copia2.id ])
+      expect(response).to have_http_status(:not_found)
+      expect(copia1.reload).to be_kept
+    end
+  end
 end

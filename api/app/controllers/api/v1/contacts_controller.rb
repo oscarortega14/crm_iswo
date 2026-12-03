@@ -249,6 +249,40 @@ module Api
         render json: { data: { marked: marked, skipped: total - marked } }, status: :ok
       end
 
+      MERGE_LIMIT = 20
+
+      # POST /api/v1/contacts/merge — { survivor_id: "1", ids: ["1","2",...] }
+      # Fusiona los contactos seleccionados en `survivor_id` con Contacts::Merger
+      # (uno por uno, todo o nada): pasan sus oportunidades, mensajes, citas,
+      # campañas…, y lo que choca con un dato distinto queda en merged_data.
+      def merge
+        authorize Contact, :merge?
+        survivor_id = params[:survivor_id].to_i
+        ids = (Array(params[:ids]).map(&:to_i) + [ survivor_id ]).uniq.reject(&:zero?)
+        if survivor_id.zero? || ids.size < 2
+          return render json: { error: "bad_request", message: "Selecciona al menos 2 contactos y cuál se conserva" },
+                        status: :bad_request
+        end
+        if ids.size > MERGE_LIMIT
+          return render json: { error: "bad_request", message: "Se pueden fusionar hasta #{MERGE_LIMIT} contactos a la vez" },
+                        status: :bad_request
+        end
+
+        contacts = policy_scope(Contact).kept.where(id: ids).index_by(&:id)
+        unless contacts.size == ids.size
+          return render json: { error: "not_found", message: "Algún contacto ya no existe o fue fusionado" },
+                        status: :not_found
+        end
+
+        survivor = contacts.delete(survivor_id)
+        ActiveRecord::Base.transaction do
+          contacts.each_value do |absorbed|
+            survivor = Contacts::Merger.call(survivor: survivor, absorbed: absorbed, performed_by: current_user).survivor
+          end
+        end
+        render_resource(survivor, with: ContactSerializer)
+      end
+
       # GET /api/v1/contacts/check_duplicates?phone=...&email=...&full_name=...
       # Llamado desde el form del SPA mientras el consultor escribe.
       # Devuelve { data: { exists: bool, opportunity?: { id, contact_name, owner_name, created_at } } }

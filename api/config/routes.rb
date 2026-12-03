@@ -88,6 +88,7 @@ Rails.application.routes.draw do
           post   :bulk_email_opt_out       # { ids: [...] } — baja manual de correos (admin/manager)
           get    :origin_options           # orígenes (archivo importado, landing…) con su conteo
           post   :bulk_email_opt_in        # { ids: [...] } — deshace solo bajas manuales
+          post   :merge                    # { survivor_id, ids: [...] } — fusionar seleccionados (admin/manager)
         end
         member do
           post :claim                   # "Tomar lead" — inbox WhatsApp sin asignar

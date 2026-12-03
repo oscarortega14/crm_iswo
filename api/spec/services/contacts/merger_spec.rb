@@ -82,4 +82,62 @@ RSpec.describe Contacts::Merger do
     expect(moved.reload.contact_id).to eq(survivor.id)
     expect(EmailCampaignRecipient.where(email_campaign: shared).pluck(:contact_id)).to eq([ survivor.id ])
   end
+
+  describe "conserva todos los datos" do
+    let(:laura) do
+      create(:contact, tenant: tenant, first_name: "Laura", last_name: "Gómez", email: "laura@acme.com",
+                       phone_e164: "+573001112233", document_id: "1020304050", company_name: "Acme",
+                       city: "Cali", custom_fields: { "sector" => "Textil", "sedes" => "2" })
+    end
+    let(:otra) do
+      create(:contact, tenant: tenant, first_name: "Laura", last_name: "Gómez Pérez", email: "LGOMEZ@personal.co",
+                       phone_e164: "+573209998877", document_id: "10.203.040-50", company_name: "acme",
+                       city: nil, job_title: "Gerente", custom_fields: { "sector" => "Construcción", "web" => "acme.co" })
+    end
+
+    it "guarda cifrado en merged_data lo del absorbido que choca con un dato distinto" do
+      described_class.call(survivor: laura, absorbed: otra, performed_by: admin)
+      laura.reload
+
+      expect(laura).to have_attributes(email: "laura@acme.com", phone_e164: "+573001112233", job_title: "Gerente")
+      expect(laura.custom_fields).to eq("sector" => "Textil", "sedes" => "2", "web" => "acme.co")
+      entry = laura.merged_data_safe.sole
+      expect(entry).to include("contact_id" => otra.id, "merged_by" => admin.name)
+      # Mismo documento con puntos/guion y misma empresa en minúsculas: no son datos distintos.
+      expect(entry["fields"]).to eq("email" => "lgomez@personal.co", "phone" => "+573209998877",
+                                    "name" => "Laura Gómez Pérez")
+      expect(entry["custom_fields"]).to eq("sector" => "Construcción")
+      expect(laura[:merged_data_ciphertext]).not_to include("personal.co")
+    end
+
+    it "acumula lo que el absorbido traía de fusiones anteriores" do
+      tercera = create(:contact, tenant: tenant, first_name: "L.", last_name: "Gómez", email: "lg@viejo.co",
+                                          phone_e164: "+573209998877")
+      described_class.call(survivor: otra, absorbed: tercera)
+      described_class.call(survivor: laura, absorbed: otra.reload)
+
+      emails = laura.reload.merged_data_safe.map { |e| e.dig("fields", "email") }
+      expect(emails).to contain_exactly("lg@viejo.co", "lgomez@personal.co")
+    end
+
+    it "no guarda nada extra si no hay datos distintos" do
+      gemelo = create(:contact, tenant: tenant, first_name: "laura", last_name: "gómez", email: "laura@acme.com",
+                                     phone_e164: "+57 300 111 2233")
+      described_class.call(survivor: laura, absorbed: gemelo)
+
+      expect(laura.reload.merged_data_safe).to eq([])
+    end
+  end
+
+  it "mueve las conversaciones del asistente IA y los referidos del absorbido" do
+    run = AiAgentRun.create!(tenant: tenant, contact: absorbed, status: "replied")
+    referido = create(:contact, tenant: tenant, referred_by_contact: absorbed)
+    absorbed.update!(referred_by_contact: survivor)
+
+    described_class.call(survivor: survivor, absorbed: absorbed)
+
+    expect(run.reload.contact_id).to eq(survivor.id)
+    expect(referido.reload.referred_by_contact_id).to eq(survivor.id)
+    expect(survivor.reload.referred_by_contact_id).to be_nil
+  end
 end

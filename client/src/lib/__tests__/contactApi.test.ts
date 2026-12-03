@@ -32,6 +32,19 @@ describe('mapContactResource', () => {
     expect(contact.kind).toBe('person')
   })
 
+  it('mapea los datos de contactos fusionados (vacío si no hay)', () => {
+    expect(mapContactResource(makeContactResource()).mergedData).toEqual([])
+    const entry = {
+      contact_id: 7,
+      name: 'Carlos M.',
+      merged_at: '2026-12-03T10:00:00Z',
+      fields: { email: 'carlos@personal.co', phone: '+573209998877' },
+      custom_fields: { sector: 'Textil' },
+    }
+    const contact = mapContactResource(makeContactResource({ merged_data: [entry] }))
+    expect(contact.mergedData).toEqual([entry])
+  })
+
   it('usa full_name si está disponible', () => {
     const contact = mapContactResource(
       makeContactResource({ full_name: 'Carlos Alberto Mendoza' })

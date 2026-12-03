@@ -46,6 +46,20 @@ export interface ContactLandingOrigin {
   created_at?: string
 }
 
+/**
+ * Datos de un contacto fusionado en este que no cabían porque ya tenía otro
+ * valor (otro correo, celular, documento…). Claves de `fields`: name, email,
+ * phone, document_id, company, job_title, city, country, owner.
+ */
+export interface MergedContactEntry {
+  contact_id: number | string
+  name?: string
+  merged_at?: string
+  merged_by?: string
+  fields?: Record<string, string>
+  custom_fields?: Record<string, unknown>
+}
+
 export interface ContactSummary {
   id: string
   fullName: string
@@ -83,6 +97,8 @@ export interface ContactSummary {
   /** Autorizó el tratamiento de datos personales (Ley 1581), p. ej. al asistente IA. */
   dataConsentAt?: string
   dataConsentSource?: string
+  /** Lo que quedó de contactos fusionados en este (ver MergedContactEntry). */
+  mergedData?: MergedContactEntry[]
 }
 
 export type EmailOptOutSource = 'unsubscribe' | 'bounce' | 'complaint' | 'manual'
@@ -126,6 +142,7 @@ type ContactAttributes = {
   email_opt_out_at?: string | null
   data_consent_at?: string | null
   data_consent_source?: string | null
+  merged_data?: MergedContactEntry[]
 }
 
 export interface ContactListFilters {
@@ -203,6 +220,7 @@ export function mapContactResource(resource: JsonApiResource): ContactSummary {
     emailOptOutAt: attrs.email_opt_out_at ?? undefined,
     dataConsentAt: attrs.data_consent_at ?? undefined,
     dataConsentSource: attrs.data_consent_source ?? undefined,
+    mergedData: Array.isArray(attrs.merged_data) ? attrs.merged_data : [],
   }
 }
 
@@ -341,6 +359,16 @@ export async function eraseContactPersonalData(id: string): Promise<Record<strin
 export async function bulkDeleteContacts(ids: string[]): Promise<{ deleted: number }> {
   const response = await api.delete('/contacts/bulk_destroy', { data: { ids } })
   return (response.data as { data: { deleted: number } }).data
+}
+
+/**
+ * Fusiona los contactos `ids` en `survivorId` (admin/manager). Pasan sus
+ * oportunidades, mensajes, citas y campañas; lo que choca con un dato distinto
+ * queda en `mergedData` del principal. Devuelve el contacto resultante.
+ */
+export async function mergeContacts(survivorId: string, ids: string[]): Promise<ContactSummary> {
+  const response = await api.post('/contacts/merge', { survivor_id: survivorId, ids })
+  return mapContactResource((response.data as { data: JsonApiResource }).data)
 }
 
 /** `skippedOptedOut`: contactos que dijeron "No" — el backend no los reactiva. */

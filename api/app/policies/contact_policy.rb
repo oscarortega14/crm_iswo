@@ -9,6 +9,7 @@
 #   "sin asignar" del inbox, compartida entre todos los consultores del tenant
 #   para poder reclamarlos).
 # - viewer: solo lectura sobre todos.
+# - fusionar contactos: solo admin/manager.
 # ============================================================================
 class ContactPolicy < ApplicationPolicy
   def index?            = staff?
@@ -19,6 +20,8 @@ class ContactPolicy < ApplicationPolicy
   # Supresión de datos personales (Ley 1581): irreversible, solo admin.
   def erase_personal_data? = admin?
   def bulk_destroy?     = admin?
+  # Fusionar contactos seleccionados en /contacts (como en /duplicates).
+  def merge?            = manager_or_admin?
   # Marcar opt-in manual de WhatsApp (consentimiento verificado fuera del sistema,
   # ej. cliente existente, contacto que dio permiso presencial/telefónico).
   def bulk_whatsapp_opt_in? = manager_or_admin?

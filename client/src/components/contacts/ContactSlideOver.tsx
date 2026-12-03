@@ -29,6 +29,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { ContactActionButtons } from '@/components/opportunities/ContactActionButtons'
+import { MergedContactData } from './MergedContactData'
 import {
   fetchContactDetail,
   getCompanyLabel,
@@ -325,6 +326,10 @@ export function ContactSlideOver({
                       <p className="text-sm whitespace-pre-wrap">{contact.notes}</p>
                     </div>
                   </div>
+                )}
+
+                {contact.mergedData && contact.mergedData.length > 0 && (
+                  <MergedContactData entries={contact.mergedData} />
                 )}
               </div>
             </div>

@@ -38,6 +38,10 @@ class Contact < ApplicationRecord
                 expression: ->(v) { Contact.normalize_phone_digits(v) }
   end
 
+  # Datos de contactos fusionados que no cabían en este (otro correo, celular,
+  # documento…), ver Contacts::Merger. Cifrado porque trae PII.
+  has_encrypted :merged_data, type: :json
+
   EXPORT_RANSACKABLE_ATTRIBUTES = %w[
     kind owner_user_id source_kind updated_at
     first_name last_name email company_name phone_e164 phone_normalized
@@ -191,6 +195,13 @@ class Contact < ApplicationRecord
     document_id
   rescue Lockbox::DecryptionError, Lockbox::Error
     nil
+  end
+
+  # [{ "contact_id", "name", "merged_at", "fields" => {…}, "custom_fields" => {…} }]
+  def merged_data_safe
+    Array(merged_data)
+  rescue Lockbox::DecryptionError, Lockbox::Error
+    []
   end
 
   # Columna legado en claro (búsqueda ILIKE); no usar Lockbox.

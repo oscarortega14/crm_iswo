@@ -9,8 +9,8 @@ module Contacts
   #
   # Borra: conversaciones de WhatsApp, envíos de formularios de landings y lo
   # que el asistente IA anotó (acciones, notas de calificación). Anonimiza:
-  # nombre, correo, documento, empresa, cargo, ciudad, notas y campos
-  # personalizados del contacto; título, descripción y campos de sus
+  # nombre, correo, documento, empresa, cargo, ciudad, notas, campos
+  # personalizados y datos de contactos fusionados en él; título, descripción y campos de sus
   # oportunidades; textos libres del historial comercial; título y notas de
   # citas; correo en destinatarios de campañas.
   #
@@ -76,7 +76,7 @@ module Contacts
       now = Time.current
       @contact.update_columns(
         first_name: ERASED_NAME, last_name: nil, email: nil, document_id_ciphertext: nil, document_id_bidx: nil,
-        company_name: nil, job_title: nil, city: nil, notes: nil, custom_fields: {},
+        company_name: nil, job_title: nil, city: nil, notes: nil, custom_fields: {}, merged_data_ciphertext: nil,
         origins: Array(@contact.origins).map { |o| o.slice("kind", "at") },
         source_label: nil, data_consent_at: nil, data_consent_source: nil,
         whatsapp_opt_in_at: nil, whatsapp_opt_out_at: @contact.whatsapp_opt_out_at || now,

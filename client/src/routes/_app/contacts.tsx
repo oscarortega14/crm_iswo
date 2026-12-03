@@ -20,8 +20,10 @@ import {
   MessageCircle,
   MessageCircleOff,
   MailX,
+  Merge,
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
+import { CONTACT_MERGE_LIMIT, ContactMergeDialog } from '@/components/contacts/ContactMergeDialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -164,6 +166,7 @@ function ContactsPage() {
   const [confirmBulkOptOut, setConfirmBulkOptOut] = useState(false)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [selectingAllOptIn, setSelectingAllOptIn] = useState(false)
+  const [mergeOpen, setMergeOpen] = useState(false)
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -335,6 +338,8 @@ function ContactsPage() {
   const canDeleteContacts = userRole === 'admin'
   const canManageWhatsappOptIn = userRole === 'admin' || userRole === 'manager'
   const canSelectContacts = canDeleteContacts || canManageWhatsappOptIn
+  // Fusionar contactos seleccionados: admin/manager (igual que en /duplicates).
+  const canMergeContacts = userRole === 'admin' || userRole === 'manager'
 
   const canEditContact = (contact: ContactRow) => {
     if (userRole === 'viewer') return false
@@ -763,6 +768,23 @@ function ContactsPage() {
                 >
                   <MessageCircleOff className="size-3.5" />
                   No autoriza WhatsApp
+                </Button>
+              )}
+              {canMergeContacts && selectedIds.size >= 2 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  disabled={selectedIds.size > CONTACT_MERGE_LIMIT}
+                  title={
+                    selectedIds.size > CONTACT_MERGE_LIMIT
+                      ? `Se pueden fusionar hasta ${CONTACT_MERGE_LIMIT} contactos a la vez`
+                      : undefined
+                  }
+                  onClick={() => setMergeOpen(true)}
+                >
+                  <Merge className="size-3.5" />
+                  Fusionar ({selectedIds.size})
                 </Button>
               )}
               {canDeleteContacts && (
@@ -1252,6 +1274,19 @@ function ContactsPage() {
         }
         canDelete={canDeleteContacts}
       />
+
+      {canMergeContacts && (
+        <ContactMergeDialog
+          open={mergeOpen}
+          onOpenChange={setMergeOpen}
+          contactIds={Array.from(selectedIds)}
+          onMerged={(survivor) => {
+            setMergeOpen(false)
+            setSelectedIds(new Set())
+            void navigate({ search: (prev) => ({ ...prev, selected: survivor.id }) })
+          }}
+        />
+      )}
 
       {/* Create Contact Dialog */}
       <ContactImportDialog open={importDialogOpen} onOpenChange={setImportDialogOpen} />

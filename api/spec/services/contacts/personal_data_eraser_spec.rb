@@ -52,4 +52,14 @@ RSpec.describe Contacts::PersonalDataEraser do
     expect(event).to have_attributes(user_id: admin.id, entity_id: contact.id)
     expect(event.metadata).to include("whatsapp_messages" => 1)
   end
+
+  it "borra también los datos de contactos fusionados en él" do
+    contact.update!(merged_data: [ { "contact_id" => 1, "fields" => { "email" => "otra@acme.com" } } ])
+
+    described_class.call(contact: contact, actor: admin)
+
+    c = Contact.unscoped.find(contact.id)
+    expect(c[:merged_data_ciphertext]).to be_nil
+    expect(c.merged_data_safe).to eq([])
+  end
 end

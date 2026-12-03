@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_19_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -205,6 +205,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_150000) do
     t.string "job_title"
     t.string "kind", default: "person", null: false, comment: "person | company"
     t.string "last_name"
+    t.text "merged_data_ciphertext", comment: "Lockbox: datos de contactos fusionados que no cabían en este [{contact_id, name, merged_at, fields, custom_fields}]"
     t.text "notes"
     t.jsonb "origins", default: [], null: false, comment: "Orígenes del contacto [{kind, label, at}] (incluye los de contactos fusionados)"
     t.bigint "owner_user_id"

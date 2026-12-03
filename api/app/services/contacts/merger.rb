@@ -5,22 +5,34 @@ module Contacts
   # Contacts::Merger — une dos contactos duplicados en uno solo.
   # ==========================================================================
   # `survivor` se conserva (el existente); `absorbed` le entrega todo y queda
-  # eliminado (soft-delete). Lo usa DuplicateFlagsController#merge cuando las
-  # oportunidades fusionadas pertenecen a contactos distintos.
+  # eliminado (soft-delete). Lo usan DuplicateFlags::Merge (cuando las
+  # oportunidades fusionadas pertenecen a contactos distintos) y
+  # ContactsController#merge («Fusionar» en /contacts).
   #
   # - Datos: el sobreviviente conserva los suyos; solo se completan los vacíos
   #   (correo, celular, documento, empresa, cargo, ciudad, país, dueño). El
   #   nombre provisional de WhatsApp («Contacto 1234») se reemplaza por el real.
+  # - No se pierde nada: lo del absorbido que choca con un dato distinto del
+  #   sobreviviente (otro nombre, correo, celular, documento, empresa…, y los
+  #   campos personalizados) queda en `merged_data` (cifrado), junto con lo que
+  #   el absorbido ya traía de fusiones anteriores.
   # - Notas: se suman. Campos personalizados: gana el sobreviviente.
   # - WhatsApp: se conserva el opt-in más antiguo; un opt-out de cualquiera se
   #   respeta (privacidad).
   # - Orígenes: unión de los de ambos (landing, importación, WhatsApp, manual…).
   # - Se mueven oportunidades (incluidas las cerradas), mensajes de WhatsApp,
   #   formularios de landing, destinatarios de campañas (WhatsApp y correo) y
-  #   notificaciones. Una baja de correos del absorbido se respeta.
+  #   notificaciones, conversaciones del asistente IA y los contactos que el
+  #   absorbido había referido. Una baja de correos del absorbido se respeta.
   # ==========================================================================
   class Merger
     FILLABLE = %i[email phone_e164 document_id company_name job_title city country owner_user_id].freeze
+    # Campo del contacto → clave en merged_data["fields"] cuando ambos tienen
+    # valor y no coinciden.
+    CONFLICT_FIELDS = {
+      email: "email", phone_e164: "phone", document_id: "document_id", company_name: "company",
+      job_title: "job_title", city: "city", country: "country"
+    }.freeze
     WHATSAPP_PLACEHOLDER = "Contacto"
 
     Result = Struct.new(:survivor, :absorbed, :moved, keyword_init: true)
@@ -52,6 +64,8 @@ module Contacts
     private
 
     def merge_attributes!
+      leftover = leftover_entry
+
       FILLABLE.each do |field|
         next if @survivor.public_send(field).present?
 
@@ -68,7 +82,76 @@ module Contacts
       @survivor.custom_fields = (@absorbed.custom_fields || {}).merge(@survivor.custom_fields || {})
       merge_whatsapp_consent!
       @survivor.origins = merged_origins
+      # Si uno había referido al otro, quedaría referido a sí mismo.
+      @survivor.referred_by_contact_id = nil if @survivor.referred_by_contact_id == @absorbed.id
+      if @survivor.referred_by_contact_id.blank? && @absorbed.referred_by_contact_id != @survivor.id
+        @survivor.referred_by_contact_id = @absorbed.referred_by_contact_id
+      end
+      merged = @survivor.merged_data_safe + @absorbed.merged_data_safe
+      merged << leftover if leftover
+      @survivor.merged_data = merged if merged.any?
       @survivor.save!
+    end
+
+    # Lo del absorbido que no cabe en el sobreviviente porque este ya tiene
+    # otro valor. nil si no hay nada distinto que guardar.
+    def leftover_entry
+      fields = CONFLICT_FIELDS.each_with_object({}) do |(attr, key), h|
+        mine   = read(@survivor, attr)
+        theirs = read(@absorbed, attr)
+        h[key] = theirs if mine.present? && theirs.present? && !same_value?(attr, mine, theirs)
+      end
+
+      name = full_name(@absorbed)
+      if name.present? && !placeholder_name?(@absorbed) && !placeholder_name?(@survivor) &&
+         !same_value?(:name, full_name(@survivor), name)
+        fields["name"] = name
+      end
+
+      if @survivor.owner_user_id.present? && @absorbed.owner_user_id.present? &&
+         @survivor.owner_user_id != @absorbed.owner_user_id
+        fields["owner"] = @absorbed.owner_user&.name
+      end
+
+      mine_cf = @survivor.custom_fields || {}
+      custom = (@absorbed.custom_fields || {}).select do |key, value|
+        value.present? && mine_cf[key].present? && mine_cf[key].to_s.strip != value.to_s.strip
+      end
+
+      fields.compact!
+      return nil if fields.empty? && custom.empty?
+
+      {
+        "contact_id"    => @absorbed.id,
+        "name"          => @absorbed.display_name,
+        "merged_at"     => Time.current.utc.iso8601,
+        "merged_by"     => @performed_by&.name,
+        "fields"        => fields,
+        "custom_fields" => custom
+      }.compact
+    end
+
+    def read(contact, attr)
+      case attr
+      when :phone_e164  then contact.phone_e164_safe
+      when :document_id then contact.document_id_safe
+      else contact.public_send(attr)
+      end
+    end
+
+    def same_value?(attr, a, b)
+      case attr
+      when :phone_e164
+        Contact.normalize_phone_digits(a) == Contact.normalize_phone_digits(b) || a.to_s == b.to_s
+      when :document_id
+        a.to_s.gsub(/[.\s-]/, "").casecmp?(b.to_s.gsub(/[.\s-]/, ""))
+      else
+        a.to_s.squish.casecmp?(b.to_s.squish)
+      end
+    end
+
+    def full_name(contact)
+      [ contact.first_name, contact.last_name ].compact_blank.join(" ").squish
     end
 
     # Nombre provisional que pone el webhook de WhatsApp a quien escribe sin
@@ -123,6 +206,9 @@ module Contacts
         email_recipients:         move_email_recipients!,
         appointments:             Appointment.where(contact_id: id_from).update_all(contact_id: id_to),
         landing_form_submissions: LandingFormSubmission.where(contact_id: id_from).update_all(contact_id: id_to),
+        ai_agent_runs:            AiAgentRun.where(contact_id: id_from).update_all(contact_id: id_to),
+        referred_contacts:        Contact.where(referred_by_contact_id: id_from).where.not(id: id_to)
+                                         .update_all(referred_by_contact_id: id_to),
         notifications:            Notification.where(resource_type: "Contact", resource_id: id_from)
                                               .update_all(resource_id: id_to)
       }
