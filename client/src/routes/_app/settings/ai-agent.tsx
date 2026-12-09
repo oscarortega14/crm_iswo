@@ -42,6 +42,7 @@ import {
   aiAgentQueryKeys,
   blockedPriceSentence,
   blockedClaimSentence,
+  failedToolErrors,
   estimateCostUsd,
   fetchAiAgentActivity,
   fetchAiAgentConfig,
@@ -692,7 +693,9 @@ function TestChat({ disabled }: { disabled: boolean }) {
                           'rounded px-1.5 py-0.5 text-[10px]',
                           tool.blocked
                             ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : 'bg-background/70 text-muted-foreground',
+                            : tool.failed
+                              ? 'bg-destructive/10 text-destructive'
+                              : 'bg-background/70 text-muted-foreground',
                         )}
                         title={tool.result}
                       >
@@ -794,6 +797,11 @@ function ActivityCard() {
                     No se envió (precio no aprobado): «{blockedPriceSentence(r.toolCalls)}»
                   </p>
                 )}
+                {failedToolErrors(r.toolCalls).map((msg) => (
+                  <p key={msg} className="text-xs text-destructive">
+                    {msg}
+                  </p>
+                ))}
                 {blockedClaimSentence(r.toolCalls) && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     No se envió (frase no aprobada): «{blockedClaimSentence(r.toolCalls)}»

@@ -500,6 +500,16 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
       post "/api/v1/ai_agent/calendar_test", headers: auth_headers(admin)
       expect(response).to have_http_status(:ok)
       expect(json.dig("data", "slots")).to be_present
+      expect(json.dig("data", "can_write")).to be(true)
+      # Crea un evento de prueba fuera de horario y lo borra al instante.
+      expect(calendar.created.size).to eq(1)
+      expect(calendar.created.first[:summary]).to eq("Prueba del CRM (se borra sola)")
+      expect(calendar.deleted).to eq([ "evt_1" ])
+
+      allow(calendar).to receive(:create_event).and_raise(AiAgent::GoogleCalendar::Error, "permiso de solo ver")
+      post "/api/v1/ai_agent/calendar_test", headers: auth_headers(admin)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["message"]).to match(/solo ver/)
 
       allow(calendar).to receive(:busy).and_raise(AiAgent::GoogleCalendar::Error, "No se encontró el calendario")
       post "/api/v1/ai_agent/calendar_test", headers: auth_headers(admin)

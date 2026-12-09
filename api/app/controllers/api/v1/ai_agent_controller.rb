@@ -19,7 +19,7 @@ module Api
     #   GET   /api/v1/ai_agent/key_rotations        fecha de rotación de cada clave (admin/manager)
     #   POST  /api/v1/ai_agent/key_rotations        { key, rotated_on } registrar rotación (admin)
     #   POST  /api/v1/ai_agent/chats     pausar / reanudar el asistente en todos los chats (admin)
-    #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google (admin)
+    #   POST  /api/v1/ai_agent/calendar_test            probar la agenda de Google: lee y crea/borra un evento (admin)
     #   GET   /api/v1/ai_agent/appointments             próximas citas (admin/manager)
     #   POST  /api/v1/ai_agent/appointments/:id/cancel  cancelar una cita (admin/manager)
     #   POST  /api/v1/ai_agent/appointments/:id/outcome { outcome: attended|no_show } (admin/manager)
@@ -160,7 +160,9 @@ module Api
         authorize :ai_agent, :test?
         scheduler = AiAgent::Scheduler.new(current_tenant)
         slots = scheduler.available_slots(limit: 5)
-        render json: { data: { ok: true, slots: slots.map { |s| { starts_at: s.iso8601, label: scheduler.label(s) } } } }
+        scheduler.check_write_access!
+        render json: { data: { ok: true, can_write: true,
+                               slots: slots.map { |s| { starts_at: s.iso8601, label: scheduler.label(s) } } } }
       rescue AiAgent::GoogleCalendar::Error => e
         render json: { error: "calendar_error", message: e.message }, status: :unprocessable_content
       end

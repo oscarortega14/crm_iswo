@@ -101,6 +101,20 @@ module AiAgent
       appointment
     end
 
+    # «Probar conexión»: crea un evento de prueba y lo borra al instante, para
+    # detectar un calendario compartido sin permiso para crear eventos antes de
+    # que le pase a un cliente. Va a las 5:00 de dentro de 30 días, fuera de
+    # horario, y sin invitaciones.
+    def check_write_access!
+      starts_at = @zone.parse("#{(@zone.today + 30)} 05:00")
+      event_id = client.create_event(summary: "Prueba del CRM (se borra sola)",
+                                     description: "Prueba de «Probar conexión» del asistente IA del CRM.",
+                                     starts_at: starts_at, ends_at: starts_at + 15.minutes, time_zone: @zone.tzinfo.name)
+      true
+    ensure
+      client.delete_event(event_id) if event_id
+    end
+
     # Frase que termina en la hora: no agrega otro punto si ya termina en «a. m.».
     def self.sentence(text) = text.end_with?(".") ? text : "#{text}."
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockedClaimSentence, blockedPriceSentence, formatSeconds, mapActivity, mapEvalRun, mapMessageAiRun, mapReviewItem, mapConfig, mapKeyRotation, mapWeeklyReview } from '@/lib/aiAgentApi'
+import { blockedClaimSentence, blockedPriceSentence, failedToolErrors, formatSeconds, toolCallLabel, mapActivity, mapEvalRun, mapMessageAiRun, mapReviewItem, mapConfig, mapKeyRotation, mapWeeklyReview } from '@/lib/aiAgentApi'
 
 describe('mapConfig', () => {
   it('lee el proceso comercial y su texto por defecto', () => {
@@ -181,5 +181,20 @@ describe('rotación de claves (RFC §16)', () => {
     expect(mapKeyRotation({ key: 'openai', label: 'OpenAI', configured: true, rotated_on: '2026-01-10', due_on: '2027-01-10', status: 'due_soon' }))
       .toMatchObject({ key: 'openai', configured: true, rotatedOn: '2026-01-10', status: 'due_soon' })
     expect(mapKeyRotation({ key: 'x', status: 'raro' })).toMatchObject({ status: 'unknown', rotatedOn: null, configured: false })
+  })
+})
+
+describe('herramientas que fallaron', () => {
+  it('«No pudo agendar la cita» con el error de Google', () => {
+    const failed = {
+      name: 'agendar_cita',
+      arguments: {},
+      result: 'La agenda no está disponible en este momento.',
+      failed: true,
+      error: 'El calendario está compartido con permiso de solo ver',
+    }
+    expect(toolCallLabel(failed)).toBe('No pudo agendar la cita')
+    expect(toolCallLabel({ ...failed, failed: false })).toBe('Agendó una cita')
+    expect(failedToolErrors([failed])).toEqual(['No pudo agendar la cita: El calendario está compartido con permiso de solo ver'])
   })
 })

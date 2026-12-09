@@ -238,7 +238,9 @@ export function AgendaSettings({ config, canEdit }: { config: AiAgentConfig; can
 
         {testMutation.data && (
           <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">
-            <p className="font-medium text-emerald-700 dark:text-emerald-300">Conexión correcta. Próximos horarios libres:</p>
+            <p className="font-medium text-emerald-700 dark:text-emerald-300">
+              Conexión correcta: el asistente ve los horarios libres y puede crear citas. Próximos horarios libres:
+            </p>
             <ul className="mt-1 list-disc pl-5 text-muted-foreground">
               {testMutation.data.length === 0 ? (
                 <li>No hay horarios libres en el rango configurado.</li>

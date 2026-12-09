@@ -301,6 +301,9 @@ export interface AiToolCall {
   result: string
   /** No se ejecutó: faltaba la autorización de datos (Ley 1581). */
   blocked?: boolean
+  /** Falló (p. ej. Google no dejó crear la cita); `error` trae el motivo. */
+  failed?: boolean
+  error?: string | null
 }
 
 /** consent: el cliente de prueba ya autorizó sus datos (Ley 1581) en esta conversación. */
@@ -681,9 +684,24 @@ export const TOOL_LABELS: Record<string, string> = {
 }
 
 /** Etiqueta de una acción del asistente; las bloqueadas no se muestran como hechas. */
+/** Lo que intentó hacer, para «No pudo…»: «Agendó una cita» → «agendar una cita». */
+const TOOL_FAILED_LABELS: Record<string, string> = {
+  agendar_cita: 'agendar la cita',
+  reprogramar_cita: 'reprogramar la cita',
+  cancelar_cita: 'cancelar la cita',
+  consultar_disponibilidad: 'consultar la agenda',
+}
+
 export function toolCallLabel(tool: AiToolCall): string {
   const label = TOOL_LABELS[tool.name] ?? tool.name
-  return tool.blocked ? `No ejecutado: ${label.charAt(0).toLowerCase()}${label.slice(1)} (falta autorización)` : label
+  if (tool.blocked) return `No ejecutado: ${label.charAt(0).toLowerCase()}${label.slice(1)} (falta autorización)`
+  if (tool.failed) return `No pudo ${TOOL_FAILED_LABELS[tool.name] ?? label.charAt(0).toLowerCase() + label.slice(1)}`
+  return label
+}
+
+/** Errores de herramientas de una respuesta (Actividad): «No pudo agendar la cita: …». */
+export function failedToolErrors(calls: AiToolCall[]): string[] {
+  return calls.filter((c) => c.failed && c.error).map((c) => `${toolCallLabel(c)}: ${c.error}`)
 }
 
 export async function testCalendar(): Promise<{ label: string; startsAt: string }[]> {

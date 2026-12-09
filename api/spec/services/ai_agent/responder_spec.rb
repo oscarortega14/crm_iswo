@@ -1105,6 +1105,25 @@ RSpec.describe AiAgent::Responder do
       )
       result = described_class.call(message: inbound("martes 9 am"), client: client)
       expect(result.run.tool_calls.first["result"]).to include("ya no está disponible")
+      expect(result.run.tool_calls.first).to include("failed" => true, "error" => "Ese horario ya no está disponible.")
+      expect(contact.appointments.count).to eq(0)
+    end
+
+    it "si Google no deja crear la cita, la llamada queda como fallida con el error, que no va al modelo" do
+      denied = "El calendario está compartido con permiso de solo ver: … «Hacer cambios en los eventos»."
+      allow(calendar).to receive(:create_event).and_raise(AiAgent::GoogleCalendar::Error, denied)
+      client = FakeOpenaiClient.new(
+        { tool_calls: [ { name: "agendar_cita", arguments: { inicio: "2026-10-06T09:00:00-05:00" } } ] },
+        { tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Agendar", tipo: "agenda" } } ] },
+        { content: "Un asesor te confirmará la cita." }
+      )
+
+      result = described_class.call(message: inbound("martes 9 am"), client: client)
+
+      booking = result.run.tool_calls.find { |c| c["name"] == "agendar_cita" }
+      expect(booking).to include("failed" => true, "error" => denied)
+      expect(booking["result"]).to start_with("La agenda no está disponible")
+      expect(client.requests.last[:messages].to_s).not_to include("solo ver")
       expect(contact.appointments.count).to eq(0)
     end
 

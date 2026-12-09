@@ -87,6 +87,18 @@ module AiAgent
       "No se encontró el calendario o no está compartido con #{self.class.service_account_email}."
     end
 
+    # Compartido con permiso de solo ver: se leen los horarios libres pero no
+    # se pueden crear citas (Google: «You need to have writer access…»).
+    def read_only?(data, message)
+      reasons = Array(data.dig("error", "errors")).map { |e| e["reason"] }
+      reasons.include?("requiredAccessLevel") || message.to_s.match?(/writer access/i)
+    end
+
+    def read_only_message
+      "El calendario está compartido con permiso de solo ver: el asistente ve los horarios libres pero no puede " \
+        "crear citas. Dale a #{self.class.service_account_email} el permiso «Hacer cambios en los eventos»."
+    end
+
     def request(method, url, body = nil)
       response = connection.run_request(method, url, body&.to_json, nil)
       return {} if response.status == 204
@@ -95,7 +107,10 @@ module AiAgent
       return data if response.success?
 
       message = data.dig("error", "message") || response.body.to_s.truncate(200)
-      raise Error, response.status == 404 ? not_shared_message : "Google Calendar #{response.status}: #{message}"
+      raise Error, not_shared_message if response.status == 404
+      raise Error, read_only_message if response.status == 403 && read_only?(data, message)
+
+      raise Error, "Google Calendar #{response.status}: #{message}"
     rescue Faraday::Error => e
       raise Error, "Google Calendar no respondió: #{e.message}"
     end

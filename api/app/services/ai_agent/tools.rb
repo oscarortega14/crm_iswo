@@ -216,7 +216,10 @@ module AiAgent
     # consent_blocked: alguna acción se bloqueó por falta de autorización; el
     # Responder agrega entonces el aviso textual a la respuesta.
     # last_blocked: la última llamada fue una de esas.
-    attr_reader :handoff, :opt_out, :consent_blocked, :last_blocked
+    # last_failed / last_error: la última llamada falló (Google Calendar,
+    # horario ocupado…); en Actividad se ve como «No pudo…» con el error, que
+    # no va al modelo (no debe repetírselo al cliente).
+    attr_reader :handoff, :opt_out, :consent_blocked, :last_blocked, :last_failed, :last_error
 
     # notice_shown: el último mensaje del asistente al cliente incluye el aviso
     # de autorización; solo entonces se puede registrar que aceptó.
@@ -231,6 +234,7 @@ module AiAgent
       @opt_out     = false
       @consent_blocked = false
       @last_blocked = false
+      @last_failed = false
     end
 
     def definitions
@@ -334,6 +338,8 @@ module AiAgent
     # @return [String] resultado para el modelo (texto corto)
     def call(name, args)
       @last_blocked = false
+      @last_failed = false
+      @last_error = nil
       if NEEDS_CONSENT.include?(name) && consent_missing?
         return block_for_consent(@notice_shown ? CONSENT_NOT_RECORDED : CONSENT_NOTICE_PENDING)
       end
@@ -352,11 +358,17 @@ module AiAgent
       else "Herramienta desconocida: #{name}"
       end
     rescue Scheduler::Unavailable => e
+      @last_failed = true
+      @last_error = e.message
       "#{e.message} Consulta de nuevo la disponibilidad y ofrece otros horarios."
     rescue GoogleCalendar::Error => e
+      @last_failed = true
       Rails.logger.warn("[AiAgent::Tools] #{name}: #{e.message}")
+      @last_error = e.message.truncate(300)
       "La agenda no está disponible en este momento. Ofrece que un asesor confirme la reunión (pasar_a_asesor)."
     rescue StandardError => e
+      @last_failed = true
+      @last_error = "#{e.class}: #{e.message.truncate(240)}"
       Rails.logger.warn("[AiAgent::Tools] #{name}: #{e.class}: #{e.message}")
       "No se pudo completar: #{e.message.truncate(120)}"
     end

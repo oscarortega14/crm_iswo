@@ -375,6 +375,8 @@ module AiAgent
           call = { "name" => tc.name, "arguments" => tc.arguments, "result" => result }
           # Bloqueada por falta de autorización: la pantalla no la muestra como hecha.
           call["blocked"] = true if tools.last_blocked
+          # Falló (p. ej. Google no dejó crear la cita): Actividad lo muestra con el error.
+          call.merge!("failed" => true, "error" => tools.last_error) if tools.last_failed
           calls << call
           messages << { role: "tool", tool_call_id: tc.id, content: result }
         end

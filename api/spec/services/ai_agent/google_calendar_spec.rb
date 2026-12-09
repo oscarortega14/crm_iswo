@@ -49,6 +49,18 @@ RSpec.describe AiAgent::GoogleCalendar do
       .to raise_error(described_class::Error, /compartido con crm@iswo-crm/)
   end
 
+  it "calendario compartido para solo ver → mensaje claro con el permiso que falta" do
+    stub_request(:post, "#{described_class::API_BASE}/calendars/agenda%40iswo.com.co/events?sendUpdates=none")
+      .to_return(status: 403, body: { error: { code: 403, message: "You need to have writer access to this calendar.",
+                                               errors: [ { reason: "requiredAccessLevel" } ] } }.to_json)
+
+    expect do
+      described_class.new("agenda@iswo.com.co").create_event(
+        summary: "x", description: "x", starts_at: Time.current, ends_at: 1.hour.from_now, time_zone: "America/Bogota"
+      )
+    end.to raise_error(described_class::Error, /solo ver.*crm@iswo-crm.*«Hacer cambios en los eventos»/)
+  end
+
   it "crea el evento sin enviar invitaciones y devuelve su id" do
     stub = stub_request(:post, "#{described_class::API_BASE}/calendars/agenda%40iswo.com.co/events?sendUpdates=none")
            .with { |req| JSON.parse(req.body)["summary"] == "Reunión ISWO – María" }
