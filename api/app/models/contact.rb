@@ -244,6 +244,21 @@ class Contact < ApplicationRecord
     whatsapp_automation_paused_at.present?
   end
 
+  # handoff: lo pasó el asistente (se reanuda solo, AiAgent::HandoffResume);
+  # human: escribió un asesor; manual: botón «Pausar» o «Pausar todos».
+  WHATSAPP_PAUSE_REASONS = %w[handoff human manual].freeze
+
+  def pause_whatsapp_automation!(reason)
+    raise ArgumentError, "motivo de pausa inválido: #{reason}" unless WHATSAPP_PAUSE_REASONS.include?(reason)
+
+    update_columns(whatsapp_automation_paused_at: Time.current, whatsapp_automation_pause_reason: reason,
+                   updated_at: Time.current)
+  end
+
+  def resume_whatsapp_automation!
+    update_columns(whatsapp_automation_paused_at: nil, whatsapp_automation_pause_reason: nil, updated_at: Time.current)
+  end
+
   EMAIL_OPT_OUT_SOURCES = %w[unsubscribe bounce complaint manual].freeze
 
   # Se dio de baja de las campañas de correo, rebotó de forma permanente o lo

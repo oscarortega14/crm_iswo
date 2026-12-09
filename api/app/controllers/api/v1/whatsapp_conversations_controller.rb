@@ -101,7 +101,7 @@ module Api
       def automation
         authorize @contact, :reply_whatsapp?
         paused = ActiveModel::Type::Boolean.new.cast(params.require(:paused))
-        @contact.update_columns(whatsapp_automation_paused_at: paused ? Time.current : nil, updated_at: Time.current)
+        paused ? @contact.pause_whatsapp_automation!("manual") : @contact.resume_whatsapp_automation!
 
         AuditLogger.record!(
           tenant: current_tenant, user: current_user,

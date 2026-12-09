@@ -64,6 +64,12 @@ shared: &shared
     queue: integrations
     schedule: every 5 minutes
 
+  # El asistente retoma los chats que pasó a un asesor y nadie atendió.
+  ai_agent_handoff_resume_job:
+    class: AiAgentHandoffResumeJob
+    queue: integrations
+    schedule: every 5 minutes
+
   appointment_daily_summary_job:
     class: AppointmentDailySummaryJob
     queue: low

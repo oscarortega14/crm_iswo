@@ -83,6 +83,7 @@ module Contacts
         whatsapp_opt_out_source: @contact.whatsapp_opt_out_source || "manual",
         email_opt_out_at: @contact.email_opt_out_at || now, email_opt_out_source: @contact.email_opt_out_source || "manual",
         whatsapp_automation_paused_at: @contact.whatsapp_automation_paused_at || now,
+        whatsapp_automation_pause_reason: "manual",
         data_erased_at: now, discarded_at: @contact.discarded_at || now, updated_at: now
       )
       # Columna en claro de antes del cifrado (Fase 2), si todavía existe.

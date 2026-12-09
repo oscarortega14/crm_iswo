@@ -351,6 +351,20 @@ function ConfigForm({ config, canEdit }: { config: AiAgentConfig; canEdit: boole
               disabled={!canEdit}
             />
           </Field>
+          <Field
+            label="Retomar un chat sin respuesta del asesor (horas de atención)"
+            hint="Si el asistente pasó un chat a un asesor y nadie le escribe en este tiempo, contado solo en los días y horas de la agenda, el asistente lo retoma: contesta si el cliente escribió y avisa al asesor. Si un asesor ya escribió o lo pausaron a mano, no lo toca. 0 = nunca."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={40}
+              step={1}
+              value={form.limits.handoff_resume_hours ?? 2}
+              onChange={(e) => set('limits', { ...form.limits, handoff_resume_hours: Number(e.target.value) })}
+              disabled={!canEdit}
+            />
+          </Field>
         </div>
         <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
           Datos que recoge del cliente: nombre, correo, empresa, cargo y ciudad, más los campos de contacto y oportunidad

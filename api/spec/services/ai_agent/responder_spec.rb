@@ -20,6 +20,9 @@ RSpec.describe AiAgent::Responder do
                                     credentials: { "access_token" => "fake-access-token" })
   end
 
+  # En horario de atención: «pronto» (fuera de horario, ver «fuera del horario de atención»).
+  before { allow_any_instance_of(AiAgent::OfficeHours).to receive(:open?).and_return(true) }
+
   around do |example|
     old_provider = ENV.delete("WHATSAPP_PROVIDER")
     ENV["OPENAI_API_KEY"] = "sk-test"
@@ -124,6 +127,23 @@ RSpec.describe AiAgent::Responder do
     expect(Notification.where(user: seller, kind: "ai_agent_hot_lead").count).to eq(1)
   end
 
+  describe "fuera del horario de atención" do
+    before { allow_any_instance_of(AiAgent::OfficeHours).to receive(:open?).and_return(false) }
+
+    it "al pasar a asesor le dice al cliente cuándo le responden, no «en breve»" do
+      allow_any_instance_of(AiAgent::OfficeHours).to receive(:next_opening_phrase).and_return("mañana desde las 8:00")
+      client = FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Lo pidió" } } ] },
+                                    { content: "" })
+
+      result = described_class.call(message: inbound("Quiero hablar con una persona"), client: client)
+
+      expect(result.run.reply_message.body)
+        .to eq("Gracias por escribirnos. Te va a responder una persona de nuestro equipo mañana desde las 8:00.")
+      handoff = result.tool_calls.find { |c| c["name"] == "pasar_a_asesor" }
+      expect(handoff["result"]).to include("le responderá mañana desde las 8:00")
+    end
+  end
+
   it "pasar_a_asesor pausa el chat, avisa y responde aunque el modelo no escriba texto" do
     msg = inbound("Quiero hablar con una persona")
     client = FakeOpenaiClient.new({ tool_calls: [ { name: "pasar_a_asesor", arguments: { motivo: "Lo pidió" } } ] },
@@ -134,6 +154,7 @@ RSpec.describe AiAgent::Responder do
     expect(result.status).to eq("handoff")
     expect(result.run.reply_message.body).to eq(described_class::HANDOFF_FALLBACK)
     expect(contact.reload.whatsapp_automation_paused?).to be(true)
+    expect(contact.whatsapp_automation_pause_reason).to eq("handoff")
     expect(Notification.where(user: owner, kind: "ai_agent_handoff").count).to eq(1)
     # Sin tipo (o uno inventado) queda como «otro».
     expect(result.run.handoff_type).to eq("otro")

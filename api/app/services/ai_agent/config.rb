@@ -89,8 +89,12 @@ module AiAgent
     }.freeze
     # per_minute: respuestas por número por minuto; spike_per_minute: mensajes
     # por minuto (todo el tenant) desde los que se avisa de un pico (§16).
+    # handoff_resume_hours: horas de atención sin respuesta del asesor tras
+    # las que el asistente retoma un chat que pasó (AiAgent::HandoffResume);
+    # 0 = nunca.
     LIMIT_DEFAULTS = { "conversation_tokens" => 60_000, "monthly_budget_usd" => 20, "per_minute" => 5,
-                       "spike_per_minute" => 30 }.freeze
+                       "spike_per_minute" => 30, "handoff_resume_hours" => 2 }.freeze
+    MAX_HANDOFF_RESUME_HOURS = 40
     # RFC-001 v2 del asistente §7 (orientativos hasta validarlos con comercial).
     CRITERIA_DEFAULTS = {
       "cold" => "Curiosidad general, sin norma, sin plazo ni rol de decisión. Acción: nutrir; no pasar a un asesor.",
@@ -321,7 +325,8 @@ module AiAgent
     # Pausa (paused: true) o reanuda el asistente en bloque. Devuelve cuántos chats cambió.
     def set_paused!(scope, paused:)
       target = paused ? scope.where(whatsapp_automation_paused_at: nil) : scope.where.not(whatsapp_automation_paused_at: nil)
-      target.update_all(whatsapp_automation_paused_at: paused ? Time.current : nil, updated_at: Time.current)
+      target.update_all(whatsapp_automation_paused_at: paused ? Time.current : nil,
+                        whatsapp_automation_pause_reason: ("manual" if paused), updated_at: Time.current)
     end
 
     def chat_contacts
@@ -375,8 +380,14 @@ module AiAgent
       raise ArgumentError, "El límite por minuto debe ser un número entero." if per_minute.nil? || per_minute.negative?
       raise ArgumentError, "El umbral de pico debe ser un número entero." if spike.nil? || spike.negative?
 
+      resume = Integer(lim["handoff_resume_hours"].to_s, exception: false)
+      if resume.nil? || resume.negative?
+        raise ArgumentError, "Las horas para retomar un chat deben ser un número entero (0 = nunca)."
+      end
+
       { "conversation_tokens" => tokens.clamp(0, 2_000_000), "monthly_budget_usd" => budget.clamp(0, 100_000).round(2),
-        "per_minute" => per_minute.clamp(0, 60), "spike_per_minute" => spike.clamp(0, 10_000) }
+        "per_minute" => per_minute.clamp(0, 60), "spike_per_minute" => spike.clamp(0, 10_000),
+        "handoff_resume_hours" => resume.clamp(0, MAX_HANDOFF_RESUME_HOURS) }
     end
 
     # Conserva la aprobación solo si la objeción sigue aprobada y su texto no

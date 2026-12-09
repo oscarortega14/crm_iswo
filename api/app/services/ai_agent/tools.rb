@@ -433,7 +433,7 @@ module AiAgent
       @handoff = true
       return "Conversación pasada a un asesor (prueba)" if @dry_run
 
-      @contact.update_columns(whatsapp_automation_paused_at: Time.current, updated_at: Time.current)
+      @contact.pause_whatsapp_automation!("handoff")
       reason = "(#{HANDOFF_TYPES[self.class.handoff_type(args['tipo'])]}) #{args['motivo']}"
       create_handoff_reminder(reason)
       notify_team(
@@ -441,8 +441,8 @@ module AiAgent
         title: "#{@contact.display_name} necesita un asesor",
         body: "El asistente IA pasó la conversación: #{reason.truncate(160)}"
       )
-      "Conversación pasada a un asesor. Dile que una persona del equipo le responderá pronto y despídete, sin " \
-        "preguntas ni ofrecer más ayuda: no vuelvas a responder en este chat."
+      "Conversación pasada a un asesor. Dile que una persona del equipo le responderá #{AiAgent::OfficeHours.new(@contact.tenant).reply_when} " \
+        "y despídete, sin preguntas ni ofrecer más ayuda: no vuelvas a responder en este chat."
     end
 
     # El asesor ve el pendiente en Recordatorios. Sin autorización de datos no se

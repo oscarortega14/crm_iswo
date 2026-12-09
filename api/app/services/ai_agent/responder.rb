@@ -119,7 +119,7 @@ module AiAgent
       reply = shape_reply(reply, tools, chat)
       reply = guard_prices(reply, tools, calls, chat)
       reply = guard_claims(reply, tools, calls)
-      reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
+      reply = handoff_fallback if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       return finish(contact, message, "skipped", calls, usage, error: "respuesta vacía") if reply.blank?
       if superseded?(message, tools, calls)
@@ -151,7 +151,7 @@ module AiAgent
       reply = shape_reply(reply, tools, history)
       reply = guard_prices(reply, tools, calls, history)
       reply = guard_claims(reply, tools, calls)
-      reply = HANDOFF_FALLBACK if reply.blank? && tools.handoff
+      reply = handoff_fallback if reply.blank? && tools.handoff
       reply = OPT_OUT_FALLBACK if reply.blank? && tools.opt_out
       Result.new(status: tools.handoff ? "handoff" : "replied", reply: reply, tool_calls: calls)
     end
@@ -234,7 +234,7 @@ module AiAgent
       kind = message.inbound_media_kind
       if media_notice_sent_recently?(contact)
         handoff = system_handoff(tools, "multimedia", "Envió #{kind} y el asistente solo lee texto")
-        sent = deliver(message, contact, opportunity, HANDOFF_FALLBACK)
+        sent = deliver(message, contact, opportunity, handoff_fallback)
         return finish(contact, message, "handoff", [ media_call(kind), handoff ], {}, reply_message: sent)
       end
 
@@ -325,7 +325,7 @@ module AiAgent
                  "La conversación llegó al tope de #{budget.conversation_limit} tokens en 24 h"
       end
       handoff = system_handoff(tools, type, reason)
-      sent = deliver(message, contact, opportunity, HANDOFF_FALLBACK)
+      sent = deliver(message, contact, opportunity, handoff_fallback)
       finish(contact, message, "handoff", [ handoff ], {}, reply_message: sent)
     end
 
@@ -337,7 +337,7 @@ module AiAgent
       tools ||= Tools.new(contact: contact, opportunity: opportunity, scheduler: nil)
       handoff = system_handoff(tools, "falla_ia", "El asistente IA no pudo responder (#{error.message.truncate(80)})")
       sent = begin
-        deliver(message, contact, opportunity, HANDOFF_FALLBACK)
+        deliver(message, contact, opportunity, handoff_fallback)
       rescue DeliveryError
         nil
       end
@@ -636,7 +636,7 @@ module AiAgent
         calls << system_handoff(tools, "precio_no_aprobado",
                                 "El asistente iba a decir un valor no aprobado: #{finding.sentence.truncate(120)}")
       end
-      PRICE_GUARD_REPLY
+      staff_reply(PRICE_GUARD_REPLY)
     end
 
     # Validación comercial del 19/11/2026 (§18): «garantizado», «100 %», «sin
@@ -658,7 +658,21 @@ module AiAgent
         calls << system_handoff(tools, "frase_no_aprobada",
                                 "El asistente iba a decir algo no aprobado: #{finding.sentence.truncate(120)}")
       end
-      CLAIM_GUARD_REPLY
+      staff_reply(CLAIM_GUARD_REPLY)
+    end
+
+    # Fuera del horario de atención (AiAgent::OfficeHours) el cliente sabe
+    # cuándo le responden: «mañana desde las 8:00» en lugar de «pronto».
+    def office_hours = @office_hours ||= OfficeHours.new(@tenant)
+
+    def handoff_fallback
+      return HANDOFF_FALLBACK if office_hours.open?
+
+      "Gracias por escribirnos. Te va a responder una persona de nuestro equipo #{office_hours.next_opening_phrase}."
+    end
+
+    def staff_reply(text)
+      office_hours.open? ? text : text.sub(/ pronto\.\z/, " #{office_hours.next_opening_phrase}.")
     end
 
     # Si le dijo al cliente que un asesor se encargará y no lo pasó, lo pasa: el

@@ -392,9 +392,11 @@ RSpec.describe "Api::V1::AiAgent", type: :request do
 
     it "topes de costo: se guardan validados y la actividad muestra el gasto del mes" do
       patch "/api/v1/ai_agent", headers: auth_headers(admin),
-            params: { ai_agent: { limits: { conversation_tokens: "80000", monthly_budget_usd: "35.5" } } }.to_json
+            params: { ai_agent: { limits: { conversation_tokens: "80000", monthly_budget_usd: "35.5",
+                                            handoff_resume_hours: "4" } } }.to_json
       expect(json.dig("data", "limits")).to eq("conversation_tokens" => 80_000, "monthly_budget_usd" => 35.5,
-                                               "per_minute" => 5, "spike_per_minute" => 30)
+                                               "per_minute" => 5, "spike_per_minute" => 30,
+                                               "handoff_resume_hours" => 4)
 
       patch "/api/v1/ai_agent", headers: auth_headers(admin),
             params: { ai_agent: { limits: { monthly_budget_usd: "-1" } } }.to_json

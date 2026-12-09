@@ -119,11 +119,18 @@ class WhatsappMessage < ApplicationRecord
   end
 
   # Una persona le escribió al contacto (bandeja, oportunidad): toma el control
-  # y el asistente deja de responder en ese chat hasta que lo reanuden.
+  # y el asistente deja de responder en ese chat hasta que lo reanuden. Si el
+  # chat estaba en pausa porque el asistente lo pasó, el asesor ya respondió:
+  # deja de reanudarse solo (AiAgent::HandoffResume).
   def pause_automation_for_human_reply
-    return if automated || contact.nil? || contact.whatsapp_automation_paused?
+    return if automated || contact.nil?
+    return if contact.whatsapp_automation_paused? && contact.whatsapp_automation_pause_reason != "handoff"
 
-    contact.update_columns(whatsapp_automation_paused_at: Time.current, updated_at: Time.current)
+    if contact.whatsapp_automation_paused?
+      contact.update_columns(whatsapp_automation_pause_reason: "human", updated_at: Time.current)
+    else
+      contact.pause_whatsapp_automation!("human")
+    end
   end
 
   # Auto-avance de etapa (Opportunities::StageAutomation). Requiere contacto:

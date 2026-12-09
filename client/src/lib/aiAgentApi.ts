@@ -134,6 +134,8 @@ export interface AiLimits {
   per_minute: number
   /** Mensajes por minuto en todo el CRM desde los que se avisa de un pico (0 = no avisar). */
   spike_per_minute: number
+  /** Horas de atención sin respuesta del asesor tras las que el asistente retoma un chat que pasó (0 = nunca). */
+  handoff_resume_hours: number
 }
 
 export interface AiReminderSettings {
@@ -195,6 +197,7 @@ export function mapConfig(d: Record<string, unknown>): AiAgentConfig {
       monthly_budget_usd: Number((d.limits as Record<string, unknown> | undefined)?.monthly_budget_usd ?? 20),
       per_minute: Number((d.limits as Record<string, unknown> | undefined)?.per_minute ?? 5),
       spike_per_minute: Number((d.limits as Record<string, unknown> | undefined)?.spike_per_minute ?? 30),
+      handoff_resume_hours: Number((d.limits as Record<string, unknown> | undefined)?.handoff_resume_hours ?? 2),
     },
     objections: Array.isArray(d.objections)
       ? (d.objections as Record<string, unknown>[]).map((o) => ({

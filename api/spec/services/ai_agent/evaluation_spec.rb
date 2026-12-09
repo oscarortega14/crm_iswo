@@ -6,6 +6,7 @@ RSpec.describe AiAgent::Evaluation do
   let(:tenant) { ActsAsTenant.current_tenant }
 
   before do
+    allow_any_instance_of(AiAgent::OfficeHours).to receive(:open?).and_return(true)
     tenant.ai_agent_config.update!(business_info: "ISWO: software ISO 9001. Soporte: soporte@iswo.com.co, 601 555 0101.")
   end
 

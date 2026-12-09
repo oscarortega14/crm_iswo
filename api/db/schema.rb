@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -218,6 +218,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120000) do
     t.bigint "tenant_id", null: false
     t.datetime "updated_at", null: false
     t.datetime "whatsapp_automation_paused_at", comment: "un asesor tomó el control del chat: no enviar respuestas automáticas"
+    t.string "whatsapp_automation_pause_reason", comment: "handoff (lo pasó el asistente) | human (escribió un asesor) | manual (botón Pausar)"
     t.datetime "whatsapp_opt_in_at"
     t.string "whatsapp_opt_in_source", comment: "manual | import | form | reply_stop_in | reply_confirm"
     t.datetime "whatsapp_opt_out_at"
